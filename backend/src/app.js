@@ -70,7 +70,7 @@ app.get('/api/meta/routes', (req, res) => {
   return res.json({ code: 0, msg: 'ok', data: uniq.sort((a, b) => a.path.localeCompare(b.path)) });
 });
 
-const modules = ['identity', 'member', 'organization', 'assessment', 'question', 'wrongbook', 'mockpaper', 'feedback', 'training', 'stage', 'alert', 'review', 'resource', 'camp', 'campgov', 'campsup', 'camplan', 'team', 'contest', 'contestgov', 'contestnxc', 'profile', 'notification', 'report'];
+const modules = ['identity', 'member', 'organization', 'assessment', 'question', 'wrongbook', 'mockpaper', 'feedback', 'training', 'stage', 'alert', 'review', 'resource', 'camp', 'campgov', 'campsup', 'camplan', 'team', 'contest', 'contestgov', 'contestnxc', 'msleague', 'campops', 'profile', 'notification', 'report'];
 modules.forEach((name) => app.use('/api', require(`./modules/${name}`)));
 
 /* ------------------------------------------------------- 托管前端静态文件 */
@@ -95,7 +95,9 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
   const code = isApiError ? err.code : 500;
   const status = err && err.httpStatus ? err.httpStatus : (isApiError ? 400 : 500);
   if (!isApiError) console.error('[500]', req.method, req.originalUrl, err && err.stack);
-  return res.status(status).json({ code, msg: (err && err.message) ? err.message : '服务器内部错误', data: null });
+  // 业务异常可携带 detail（如赛程冲突清单、导入失败行），一并回传供前端展开
+  const data = err && err.detail !== undefined ? { detail: err.detail } : null;
+  return res.status(status).json({ code, msg: (err && err.message) ? err.message : '服务器内部错误', data });
 });
 
 function bootstrap() {

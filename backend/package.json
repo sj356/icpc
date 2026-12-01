@@ -1,6 +1,6 @@
 {
   "name": "icpc-system-backend",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "description": "ICPC 竞赛训练与协会管理平台 - 后端 (Node.js + Express + node:sqlite)",
   "main": "src/server.js",

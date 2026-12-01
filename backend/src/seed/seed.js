@@ -59,6 +59,8 @@ function main() {
     'team:read': '查看队伍', 'team:create': '建队', 'team:update': '队员调配',
     'ct:read': '查看赛事', 'ct:create': '发布赛事', 'ct:update': '编辑赛事', 'ct:register': '参赛报名', 'ct:approve': '报名审批', 'ct:result': '成绩录入', 'ct:fee:read': '查看报销', 'ct:fee:create': '登记报销', 'ct:fee:review': '报销审批', 'ct:fee:export': '导出报销',
     'ct:form': '报名表单配置', 'ct:export': '导出参赛名单', 'ct:trip': '外出与材料审批',
+    'ms:read': '查看多校联赛', 'ms:manage': '联赛与场次维护', 'ms:result': '联赛成绩录入与导入',
+    'camp:roster': '集训名单公示与锁定', 'camp:fee': '集训费用台账', 'camp:ops': '留校外出与名单治理审批',
     'pf:read': '查看画像', 'pf:survey': '填写量表', 'pf:recompute': '重算画像', 'pf:recommend': '生成推题',
     'ntf:read': '查看通知', 'ntf:send': '发送通知', 'rpt:read': '查看报表', 'rpt:export': '导出报表',
     'audit:read': '查看日志', 'audit:export': '导出日志', 'user:read': '查看账号', 'user:manage': '账号管理', 'trn:submit': '提交成绩',
@@ -1682,6 +1684,353 @@ function main() {
     node: 'deadline_3', sent_at: d(-3), channel: 'inner', created_by: coach.name,
   }, null));
 
+  /* ------------------------------------------------------------------ 22. v1.6 主题讨论 7：多校联赛 + 集训名单治理演示数据 */
+  const msPool = db.all(`SELECT id,name,code,grade,tier,rating FROM mem_member WHERE id IN (${summerApproved.map(() => '?').join(',')}) AND is_deleted=0 ORDER BY id`, summerApproved);
+  const msBackup = activeMembers.filter((m) => !summerApproved.includes(m.id)).slice(0, 4);
+  const extHandles = ['xh_dujia', 'hust_lin7', 'whu_qiushui', 'ccnu_yu5'];
+
+  /* 22.1 集训参数（35 楼公示天数 / 缺勤阈值；3 楼归寝；16 楼收费口径） */
+  db.update('camp_camp', summerId, { roster_public_days: 3, roster_status: 'locked', absence_threshold: 3, curfew_time: '22:30', stay_required: 1, fee_notice: '资料费 60 元、队服费 90 元按实收取；伙食与差旅 AA 制，未缴清单据不进入结业结算' }, null);
+  db.update('camp_camp', winterId, { roster_public_days: 3, roster_status: 'draft', absence_threshold: 2, curfew_time: '22:30', stay_required: 1, fee_notice: '寒假集训不收报名费，队服自愿' }, null);
+
+  /* 22.2 两个联赛系列（43/25 楼：杭电、牛客多校要成系列） */
+  const msS1 = db.insert('ms_series', {
+    camp_id: summerId, name: '2026 新华多校暑期联赛', short_name: 'XH 2026', host_school: '新华学院',
+    platform: 'hdu', season: 'summer', year: 2026, website: 'https://acm.hdu.edu.cn/',
+    leader_member_id: president.id, status: 'finished', note: 'FR-SUM-003/006；报名与成绩均按场次管理（50 楼：不做自动抓榜）',
+  }, null);
+  const msS2 = db.insert('ms_series', {
+    camp_id: summerId, name: '2026 牛客暑期基础强化赛', short_name: 'NC 2026', host_school: '牛客网',
+    platform: 'nowcoder', season: 'summer', year: 2026, website: 'https://ac.nowcoder.com/',
+    leader_member_id: coach.id, status: 'ongoing', note: '与杭电多校同期，用于演示赛程冲突与外校成绩对比',
+  }, null);
+
+  /* 22.3 场次（S2 第 2 场与 S1 第 3 场时段重叠 = 冲突样本；S1 第 5 场未出成绩） */
+  const msRoundDefs = [
+    { s: msS1, no: 1, off: -141, st: '14:00', dur: 300, status: 'archived', pc: 11, locked: 1 },
+    { s: msS1, no: 2, off: -134, st: '14:00', dur: 300, status: 'archived', pc: 11, locked: 1 },
+    { s: msS1, no: 3, off: -127, st: '14:00', dur: 300, status: 'imported', pc: 11, locked: 0 },
+    { s: msS1, no: 4, off: -120, st: '14:00', dur: 300, status: 'imported', pc: 10, locked: 0 },
+    { s: msS1, no: 5, off: -114, st: '14:00', dur: 300, status: 'finished', pc: 10, locked: 0 },
+    { s: msS2, no: 1, off: -130, st: '10:00', dur: 240, status: 'archived', pc: 8, locked: 1 },
+    { s: msS2, no: 2, off: -127, st: '15:30', dur: 240, status: 'finished', pc: 8, locked: 0 },
+  ];
+  const msRounds = msRoundDefs.map((x) => db.insert('ms_round', {
+    series_id: x.s, camp_id: summerId, round_no: x.no, name: `第 ${x.no} 场`,
+    platform: db.value('SELECT platform FROM ms_series WHERE id=?', [x.s]),
+    contest_url: `https://acm.example.cn/contest/${x.s}-${x.no}`, contest_date: d(x.off), start_time: x.st,
+    duration_min: x.dur, reg_deadline: d(x.off - 1), problem_count: x.pc, status: x.status,
+    need_account: 1, rank_locked: x.locked, note: x.no === 3 ? '外校选手成绩一并导入，营内名次系统重排（13 楼看板）' : null,
+  }, null));
+
+  /* 22.4 OJ 账号绑定（19 楼：外校账号绑定；故意留 3 人缺绑 → 缺绑清单样本） */
+  const msAccts = msPool.map((m, i) => {
+    const id = db.insert('ms_account', {
+      member_id: m.id, platform: 'hdu', handle: `scu_${m.code.toLowerCase()}`, is_primary: 1,
+      verified: i % 7 === 6 ? 0 : 1, verified_by: i % 7 === 6 ? null : coach.name, verified_at: i % 7 === 6 ? null : d(-150),
+      rating_last: 1200 + i * 37, note: i % 7 === 6 ? ' handle 与注册邮箱不一致，待本人确认' : null,
+    }, null);
+    if (i < 9) db.insert('ms_account', { member_id: m.id, platform: 'nowcoder', handle: `nc_${m.code.toLowerCase()}`, is_primary: 1, verified: 1, verified_by: coach.name, verified_at: d(-150), rating_last: 1100 + i * 41, note: null }, null);
+    return id;
+  });
+  msBackup.slice(0, 2).forEach((m) => db.insert('ms_account', { member_id: m.id, platform: 'hdu', handle: `scu_${m.code.toLowerCase()}`, is_primary: 1, verified: 1, verified_by: coach.name, verified_at: d(-60), rating_last: 1050, note: '候补梯队，随时准备递补（24 楼）' }, null));
+  void msAccts;
+
+  /* 22.5 名单公示与锁定（35 楼：公示 3 天后锁定；锁定后变更走双签） */
+  const rosterSnap = msPool.slice(0, 15).map((m, i) => ({ id: m.id, name: m.name, student_no: `2024${String(1100000 + i * 137).slice(-7)}`, tier: m.tier || (i < 6 ? 'main' : i < 11 ? 'second' : 'backup') }));
+  const lockId = db.insert('camp_roster_lock', {
+    camp_id: summerId, lock_no: 1, stage: 'locked', member_ids: JSON.stringify(rosterSnap), member_count: rosterSnap.length,
+    public_at: d(-146), lock_at: d(-143), public_days: 3, operator: coach.name, note: '公示期无异议，按 35 楼流程锁定',
+  }, null);
+  db.insert('camp_roster_lock', {
+    camp_id: winterId, lock_no: 1, stage: 'publicity', member_ids: JSON.stringify(winterApproved.slice(0, 9).map((id, i) => ({ id, name: db.value('SELECT name FROM mem_member WHERE id=?', [id]), student_no: null, tier: i < 4 ? 'main' : 'second' }))),
+    member_count: Math.min(9, winterApproved.length), public_at: d(-1), lock_at: null, public_days: 3, operator: president.name, note: '寒假营名单公示中，未满 3 天不得锁定',
+  }, null);
+  db.update('camp_signup', db.value('SELECT id FROM camp_signup WHERE camp_id=? AND member_id=?', [summerId, msPool[15] ? msPool[15].id : msPool[0].id]) || 0, { confirm_deadline: d(-144), confirmed_at: d(-145), auto_released: 0 }, null);
+
+  /* 22.6 场次报名（与锁定名单一致；含候补、逾期释放、外校代报名取消各一） */
+  const msRegs = [];
+  [msRounds[2], msRounds[3], msRounds[4]].forEach((rid, k) => {
+    rosterSnap.slice(0, 13).forEach((x, i) => {
+      const handle = db.value('SELECT handle FROM ms_account WHERE member_id=? AND platform=? ORDER BY is_primary DESC LIMIT 1',
+        [x.id, db.value('SELECT platform FROM ms_round WHERE id=?', [rid])]);
+      msRegs.push(db.insert('ms_registration', {
+        round_id: rid, member_id: x.id, handle: handle || `scu_${String(x.id).padStart(4, '0')}`,
+        status: k === 2 && i > 10 ? 'pending' : (k === 2 && i === 12 ? 'released' : (k === 0 && i === 12 ? 'cancelled' : 'confirmed')),
+        via: 'roster', confirmed_at: k === 2 && i > 10 ? null : d(-128 + k * 7), released: k === 2 && i === 12 ? 1 : 0,
+        note: k === 2 && i === 12 ? '报名后 24 小时内未确认，名额自动释放' : null,
+      }, null));
+    });
+    if (k === 0 && msBackup[0]) msRegs.push(db.insert('ms_registration', { round_id: rid, member_id: msBackup[0].id, handle: `scu_${msBackup[0].code.toLowerCase()}`, status: 'confirmed', via: 'manual', confirmed_at: d(-140), released: 0, note: '由候补递补进入第 1 场（24 楼顺位递补）' }, null));
+  });
+
+  /* 22.7 成绩 + 逐题明细（1/50 楼共识：手动录入 + 外部榜单 CSV 导入，导入留批次） */
+  const msBatchImport = db.insert('ms_import_batch', {
+    round_id: msRounds[2], filename: `hdu_summer_round3_${d(-127)}.csv`, mode: 'full',
+    rows_total: 17, rows_ok: 17, rows_fail: 0, fail_detail: '[]', operator: coach.name, operated_at: `${d(-126)} 09:20:00`, rolled_back: 0,
+    note: '外校 4 人一并导入，营内名次系统重排',
+  }, null);
+  const msBatchManual = db.insert('ms_import_batch', {
+    round_id: msRounds[3], filename: '手工录入（无外部榜单）', mode: 'incremental',
+    rows_total: 13, rows_ok: 13, rows_fail: 0, fail_detail: '[]', operator: president.name, operated_at: `${d(-119)} 21:40:00`, rolled_back: 0, note: null,
+  }, null);
+  const PROB_CODES = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K'];
+  [msRounds[0], msRounds[1], msRounds[2], msRounds[3]].forEach((rid, k) => {
+    const rows = [];
+    rosterSnap.slice(0, 13).forEach((x, i) => {
+      const solvedN = Math.max(2, Math.min(9, 9 - i - k + ri(0, 2)));
+      rows.push({ member_id: x.id, handle: db.value('SELECT handle FROM ms_account WHERE member_id=? ORDER BY is_primary DESC LIMIT 1', [x.id]), rank_orig: i + 1 + 4 * k, solved: solvedN, penalty: solvedN * 46 + ri(10, 90), rating_change: ri(-38, 55), name: x.name });
+    });
+    extHandles.forEach((h, i) => rows.push({ member_id: null, handle: h, rank_orig: i + 1, solved: 8 + (i % 2), penalty: 400 + i * 35, rating_change: null, name: null }));
+    rows.sort((a, b) => b.solved - a.solved || a.penalty - b.penalty).forEach((x, i) => x.rank_orig = i + 1);
+    let campRank = 0;
+    rows.forEach((x) => {
+      const isExt = !x.member_id;
+      const id = db.insert('ms_result', {
+        round_id: rid, member_id: x.member_id, handle: x.handle, rank_orig: x.rank_orig,
+        rank_camp: isExt ? null : ++campRank, solved: x.solved, penalty: x.penalty, score: x.solved * 100 - Math.floor(x.penalty / 10),
+        rating_change: x.rating_change, division: isExt ? 'external' : 'camp', source: k >= 2 ? 'import' : 'manual',
+        batch_id: k === 2 ? msBatchImport : (k === 3 ? msBatchManual : null),
+        confirmed: k <= 2 ? 1 : 0, confirmed_by: k <= 2 ? coach.name : null, confirmed_at: k <= 2 ? d(-125 + k) : null,
+        note: isExt ? '外校选手，仅参与总榜不参与营内名次' : null,
+      }, null);
+      void id;
+      if (isExt) return;
+      for (let p = 0; p < PROB_CODES.length; p += 1) {
+        const solvedFlag = p < x.solved ? 1 : 0;
+        db.insert('ms_solve', {
+          round_id: rid, member_id: x.member_id, prob_code: PROB_CODES[p],
+          prob_title: `${PROB_CODES[p]}：${(problems[(p + k * 3) % problems.length] || {}).title || '未命名题'}`,
+          status: solvedFlag ? 'ac' : pickOne(['wa', 'tle', 'none']), attempts: solvedFlag ? ri(1, 6) : ri(1, 9),
+          first_ac_time_min: solvedFlag ? ri(12, 250) : null, is_solved: solvedFlag,
+          batch_id: k >= 2 ? (k === 2 ? msBatchImport : msBatchManual) : null,
+        }, null);
+      }
+    });
+  });
+
+  /* 22.8 补题闭环（18 楼：当日未过题自动生成次日清单——本批系统价值最高的一条） */
+  const makeupDefs = [
+    { rid: msRounds[2], mi: 0, code: 'J', status: 'verified', src: 'auto_round' },
+    { rid: msRounds[2], mi: 0, code: 'K', status: 'solved', src: 'auto_round' },
+    { rid: msRounds[2], mi: 1, code: 'I', status: 'doing', src: 'auto_round' },
+    { rid: msRounds[2], mi: 1, code: 'K', status: 'pending', src: 'auto_round' },
+    { rid: msRounds[2], mi: 2, code: 'H', status: 'overdue', src: 'auto_round' },
+    { rid: msRounds[3], mi: 2, code: 'J', status: 'pending', src: 'auto_round' },
+    { rid: msRounds[3], mi: 3, code: 'K', status: 'doing', src: 'wrong_book' },
+    { rid: null, mi: 4, code: 'D', status: 'pending', src: 'task_list' },
+  ];
+  makeupDefs.forEach((x, i) => {
+    const m = msPool[x.mi];
+    const prob = problems[(i * 5) % problems.length];
+    db.insert('ms_makeup', {
+      camp_id: summerId, round_id: x.rid, member_id: m.id, prob_code: x.code,
+      prob_title: x.rid ? `${x.code}：${prob.title}` : prob.title, judge_link: prob.judge_link || null,
+      source: x.src, status: x.status, deadline: d(x.rid ? (db.value('SELECT contest_date FROM ms_round WHERE id=?', [x.rid]) <= d(0) ? -126 + i : -1) : -3),
+      solved_at: ['solved', 'verified'].includes(x.status) ? d(-120 + i) : null,
+      solution_ref: x.status === 'verified' ? `sys_attachment: 题解-${m.code}-${x.code}.md` : null,
+      verified_by: x.status === 'verified' ? coach.name : null, verified_at: x.status === 'verified' ? d(-119 + i) : null,
+      verify_note: x.status === 'verified' ? '思路正确，边界处理需注意 n=0 的情况' : null, wrong_book_id: null,
+      note: x.status === 'overdue' ? '超期未交，已计入个人考核扣分' : null,
+    }, null);
+  });
+
+  /* 22.9 赛后复盘（13/25 楼：讲评要点要留档） */
+  [
+    { rid: msRounds[0], level: 'round', mid: null, focus: '线段树,DP 优化', next: '下周专题改为分块与树状数组对比讲评' },
+    { rid: msRounds[1], level: 'personal', mid: msPool[1].id, focus: '图论最短路', next: '补做 5 道 SPFA 判负环的题' },
+    { rid: msRounds[2], level: 'team', mid: null, focus: '交互题,构造', next: '队内分工重排：读题与构造交给二队练' },
+  ].forEach((x) => db.insert('ms_review', {
+    round_id: x.rid, camp_id: summerId, level: x.level, member_id: x.mid, team_id: x.level === 'team' ? teamIds[0] : null,
+    title: x.level === 'round' ? `第 ${db.value('SELECT round_no FROM ms_round WHERE id=?', [x.rid])} 场讲评要点` : null,
+    content: x.level === 'round' ? '本场卡题集中在构造类，A/B 全员通过，I 题通过率不足三成；讲评时按「先想暴力再优化」的路径重讲了 I 与 K。'
+      : x.level === 'personal' ? '最短路模板记熟但变式不熟，Dijkstra 堆优化写成了队列，导致 TLE；下次先手推样例再上机。'
+        : '三人同时读同一道题浪费 20 分钟，下次明确读题顺序与提交人。',
+    problem_focus: x.focus, next_action: x.next, author: coach.name, review_date: d(-138 + x.rid),
+  }, null));
+
+  /* 22.10 名单变更双签与淘汰（34/35 楼：变更要有据、除名要有谈话） */
+  const chgApproved = db.insert('camp_roster_change', {
+    camp_id: summerId, roster_lock_id: lockId, member_id: msPool[13].id, change_type: 'remove',
+    reason: '连续无故缺席 3 天，按营规移出集训名单', applicant: directorSample.name, applicant_role: 'director', apply_at: d(-125),
+    captain_approver: president.name, captain_at: d(-124), dept_approver: coach.name, dept_at: d(-124),
+    approve_status: 'approved', absence_count: 3,
+  }, null);
+  const chgPending = db.insert('camp_roster_change', {
+    camp_id: summerId, roster_lock_id: lockId, member_id: msBackup[0] ? msBackup[0].id : msPool[0].id, change_type: 'add',
+    reason: '候补梯队，替补移出队员进入正式名单', applicant: president.name, applicant_role: 'president', apply_at: d(-123),
+    captain_approver: directorSample.name, captain_at: d(-122), dept_approver: null, dept_at: null,
+    approve_status: 'half', absence_count: null,
+  }, null);
+  db.insert('camp_roster_change', {
+    camp_id: winterId, roster_lock_id: null, member_id: msPool[2].id, change_type: 'replace',
+    reason: '与实习时间冲突，申请与候补互换', applicant: memberSample.name, applicant_role: 'member', apply_at: d(-2),
+    captain_approver: null, dept_approver: null, approve_status: 'pending', absence_count: null,
+  }, null);
+  const elimId = db.insert('camp_elimination', {
+    camp_id: summerId, member_id: msPool[13].id, action: 'remove', reason: '无故缺席达 3 天（阈值 3）',
+    talk_note: '已当面谈话并与家长电话沟通，本人同意退出集训，保留协会普通会员身份', absence_count: 3, threshold: 3,
+    roster_change_id: chgApproved, status: 'effect', effective_at: d(-124), operator: coach.name,
+  }, null);
+  db.insert('camp_elimination', {
+    camp_id: summerId, member_id: msBackup[1] ? msBackup[1].id : msPool[14].id, action: 'backup_promote',
+    reason: '候补补录进入正式名单', talk_note: '补录前已确认训练时间与课程不冲突', replaced_by: msBackup[1] ? msBackup[1].id : msPool[14].id,
+    roster_change_id: chgPending, status: 'effect', effective_at: d(-122), operator: president.name,
+  }, null);
+  void elimId;
+
+  /* 22.11 费用台账（16 楼要，28/7 楼不做在线支付：只登记 + 提醒 + 导出） */
+  const feePlan1 = db.insert('camp_fee_plan', { camp_id: summerId, item: '资料费', amount: 60, mandatory: 1, standard_note: '讲义打印与装订，按实际支出收取', status: 'active' }, null);
+  const feePlan2 = db.insert('camp_fee_plan', { camp_id: summerId, item: '队服费', amount: 90, mandatory: 0, standard_note: '自愿订购，不参加统一队服可不缴', status: 'active' }, null);
+  const feePlan3 = db.insert('camp_fee_plan', { camp_id: winterId, item: '资料费', amount: 50, mandatory: 1, standard_note: '寒假集训讲义', status: 'active' }, null);
+  rosterSnap.forEach((x, i) => {
+    db.insert('camp_fee_payment', {
+      camp_id: summerId, plan_id: feePlan1, member_id: x.id, item: '资料费', expect_amount: 60,
+      paid_amount: i === 12 ? 0 : (i === 11 ? 30 : 60),
+      status: i === 12 ? 'unpaid' : (i === 11 ? 'partial' : 'paid'),
+      method: i === 12 ? null : pickOne(['wechat', 'transfer', 'school']),
+      paid_at: i === 12 ? null : d(-140 + i), voucher_no: i === 12 ? null : `ZJ${String(2026000 + i)}`,
+      invoice_no: i % 5 === 0 && i !== 12 ? `FP2026${String(1000 + i)}` : null, recorder: directorSample.name,
+      remind_count: i === 12 ? 2 : 0, last_remind_at: i === 12 ? d(-5) : null,
+      note: i === 12 ? '两次催缴未回，已同步辅导员' : null,
+    }, null);
+    if (i < 8) db.insert('camp_fee_payment', {
+      camp_id: summerId, plan_id: feePlan2, member_id: x.id, item: '队服费', expect_amount: 90,
+      paid_amount: i === 7 ? 0 : 90, status: i === 7 ? 'waived' : 'paid', method: i === 7 ? null : 'wechat',
+      paid_at: i === 7 ? null : d(-138), voucher_no: i === 7 ? null : `ZJ2026T${i}`, invoice_no: null,
+      recorder: directorSample.name, note: i === 7 ? '自备队服，经主席同意减免' : null,
+    }, null);
+  });
+  void feePlan3;
+
+  /* 22.12 留校申请（41 楼原文主张：线上申请 + 家长同意书 + 辅导员 + 归档导出） */
+  [
+    { mi: 0, st: 'approved', ar: 'LX20260710001' }, { mi: 1, st: 'approved', ar: 'LX20260710002' },
+    { mi: 2, st: 'pending', ar: null }, { mi: 3, st: 'rejected', ar: null },
+  ].forEach((x, i) => {
+    const m = msPool[x.mi];
+    db.insert('camp_stay_apply', {
+      camp_id: summerId, member_id: m.id, dorm_no: x.st === 'approved' ? `梅园 7 栋 ${305 + i}` : null, bed_no: x.st === 'approved' ? (i % 2 ? '上铺' : '下铺') : null,
+      start_date: d(-143), end_date: d(-112), guardian_name: pickOne(['张建军', '李秀英', '王志强', '赵敏华']),
+      guardian_phone: `1380000${String(1000 + i).slice(-4)}`, guardian_relation: pickOne(['父亲', '母亲']),
+      consent_ref: x.st === 'rejected' ? null : `sys_attachment: 知情同意书-${m.code}.pdf`,
+      counselor_name: '陈导', counselor_phone: '13900001234', safety_confirm: x.st === 'rejected' ? 0 : 1,
+      status: x.st, reviewer: x.st === 'pending' ? null : coach.name, reviewed_at: x.st === 'pending' ? null : d(-144),
+      reject_reason: x.st === 'rejected' ? '未提交家长知情同意书，且留校时段与查寝安排冲突' : null, archive_no: x.ar,
+      note: x.st === 'approved' ? '已同步宿管与辅导员各一份' : null,
+    }, null);
+  });
+
+  /* 22.13 外出/离营登记（35 楼安全确认 + 3 楼超时应急） */
+  db.insert('camp_outing', {
+    camp_id: summerId, member_id: msPool[4].id, out_type: 'errand', out_at: `${d(-125)} 18:30`, expect_back_at: `${d(-125)} 21:00`,
+    actual_back_at: `${d(-125)} 20:40`, destination: '东九门取快递', companion: msPool[5].name, contact: msPool[4].phone || '13800001111',
+    reason: '取实验材料快递', safety_confirm: 1, leave_id: null, status: 'returned', approver: president.name, approved_at: `${d(-125)} 18:20`,
+  }, null);
+  db.insert('camp_outing', {
+    camp_id: summerId, member_id: msPool[6].id, out_type: 'return_home', out_at: `${d(-124)} 09:00`, expect_back_at: `${d(-124)} 19:00`,
+    actual_back_at: null, destination: '武昌站回家取证件', companion: null, contact: '13800002222',
+    reason: '身份证过期需回户籍地补办', safety_confirm: 1, status: 'overdue', approver: president.name, approved_at: `${d(-124)} 08:40`,
+    note: '超时未归寝，系统已生成安全台账', overdue_marked: 1,
+  }, null);
+  db.insert('camp_outing', {
+    camp_id: winterId, member_id: winterApproved[0], out_type: 'contest', out_at: `${d(50)} 07:00`, expect_back_at: `${d(50)} 20:00`,
+    actual_back_at: null, destination: '华科参加邀请赛', companion: '队内 3 人', contact: '13800003333',
+    reason: '外出参赛', safety_confirm: 1, status: 'out', approver: coach.name, approved_at: `${d(49)} 21:00`,
+  }, null);
+
+  /* 22.14 黑名单（14 楼，仅 1 人提出 → 只做登记 + 报名拦截，不做跨年自动判定） */
+  const blWarn = db.insert('camp_blacklist', {
+    member_id: msPool[12].id, camp_id: summerId, source: 'absence', reason: '第 4 场无故缺席且未请假', absence_count: 1,
+    level: 'warn', effective_from: d(-119), effective_to: d(-1), status: 'released', operator: coach.name,
+    release_note: '补交书面说明并完成一次志愿值班，恢复报名资格', released_by: president.name, released_at: d(-100),
+  }, null);
+  const blBlock = db.insert('camp_blacklist', {
+    member_id: msPool[13].id, camp_id: summerId, source: 'violation', reason: '集训期间擅自外宿且伪造签到截图', absence_count: 3,
+    level: 'block', effective_from: d(-124), effective_to: d(60), status: 'active', operator: coach.name, release_note: null,
+  }, null);
+  void blWarn; void blBlock;
+
+  /* 22.15 导师排班与指导记录（37 楼） */
+  [
+    { staff: coach.id, off: -140, st: '14:00', et: '16:00', topic: '图论最短路变式', tier: 'main' },
+    { staff: coach.id, off: -136, st: '10:00', et: '12:00', topic: 'DP 状态设计', tier: 'second' },
+    { staff: president.id, off: -133, st: '19:00', et: '21:00', topic: '模拟赛讲评', tier: null },
+    { staff: coach.id, off: -129, st: '14:00', et: '15:30', topic: '网络流建模', tier: 'main' },
+    { staff: directorSample.id, off: -126, st: '15:00', et: '17:00', topic: '线段树合并实操', tier: 'backup' },
+  ].forEach((x, i) => db.insert('camp_mentor_slot', {
+    camp_id: summerId, staff_member_id: x.staff, slot_date: d(x.off), weekday: ['周一', '周二', '周三', '周四', '周五', '周六'][i % 6],
+    start_time: x.st, end_time: x.et, topic: x.topic, place: '东九 305', hours: 2, target_tier: x.tier,
+    status: i < 4 ? 'done' : 'scheduled', note: i === 1 ? '临时改为线上，钉钉群直播' : null,
+  }, null));
+  const slotSample = db.get('SELECT id, staff_member_id, slot_date, topic FROM camp_mentor_slot WHERE camp_id=? ORDER BY id LIMIT 1', [summerId]);
+  [
+    { mid: msPool[0].id, mode: 'personal', content: '单独讲了最短路判负环的两种写法，本人 SPFA 队列优化掌握较好，堆优化还需练。' },
+    { mid: null, mode: 'group', content: '给二队讲 DP 状态设计，强调「先定义状态再推转移」，现场 8 人完成 3 道变式。' },
+    { mid: msPool[2].id, mode: 'online', content: '线上答疑：交互题输出刷新的坑，已补进题单说明。' },
+  ].forEach((x, i) => db.insert('camp_mentor_log', {
+    camp_id: summerId, slot_id: slotSample ? slotSample.id : null, staff_member_id: slotSample ? slotSample.staff_member_id : coach.id,
+    member_id: x.mid, team_id: x.mode === 'group' ? teamIds[1] : null, mode: x.mode, log_date: d(-140 + i * 4),
+    topic: slotSample ? slotSample.topic : '专题答疑', content: x.content,
+    question: x.mid ? '为什么我的堆优化比队列还慢？' : null, followup: x.mid ? '本周补 3 道堆优化变式，下次讲评检查' : '二队统一加一次线上小测',
+    duration_min: x.mode === 'personal' ? 40 : 120,
+  }, null));
+
+  /* 22.16 入营测试（001 人员确定；分梯队要有依据） */
+  rosterSnap.forEach((x, i) => db.insert('camp_entry_test', {
+    camp_id: summerId, member_id: x.id, test_name: '2026 暑假入营测试', score: Math.max(45, 96 - i * 3.2),
+    rank_in_camp: i + 1, tier_suggest: i < 5 ? 'main' : i < 10 ? 'second' : 'backup', source: 'manual',
+    tested_at: d(-145), note: i === 0 ? '全场唯一 AK，直接进入主力队' : null,
+  }, null));
+
+  /* 22.17 组队规则与已生成的营内分组（24 楼蛇形分组） */
+  const campRuleId = db.insert('camp_team_rule', {
+    camp_id: summerId, rule_mode: 'snake', team_size: 3, max_teams: 5, seed_field: 'entry_test',
+    allow_cross_grade: 1, senior_ratio: JSON.stringify({ min: 1, max: 2 }), version: 1, active: 1,
+    applied_at: d(-144), applied_by: coach.name, note: '按入营测试成绩蛇形分组，每组至少 1 名 2024 级',
+  }, null);
+  db.insert('camp_team_rule', {
+    camp_id: winterId, rule_mode: 'mix', team_size: 3, max_teams: 4, seed_field: 'rating', allow_cross_grade: 0,
+    senior_ratio: JSON.stringify({ min: 1, max: 1 }), version: 1, active: 1, applied_at: null, applied_by: null,
+    note: '寒假营先试算不落库，名单锁定后再应用',
+  }, null);
+  [[0, 1, 2], [3, 4, 5], [6, 7, 8]].forEach((g, gi) => {
+    const tid = db.insert('team_team', {
+      code: db.nextCode('team_team', 'code', 'TM', 4), name: `暑期第 ${gi + 1} 队`, team_type: 'camp',
+      contest_type: 'xcpc_regional', captain_member_id: rosterSnap[g[0]] ? rosterSnap[g[0]].id : msPool[0].id,
+      term_code: TERM, status: 'confirmed', camp_id: summerId, rule_from: campRuleId,
+      remark: '按入营测试蛇形规则生成（24 楼），每组含 1 名 2024 级',
+    }, null);
+    g.forEach((idx, seat) => {
+      const x = rosterSnap[idx];
+      if (!x) return;
+      db.insert('team_member', { team_id: tid, member_id: x.id, seat: seat + 1, role: seat === 0 ? 'captain' : 'member', joined_at: d(-144), status: 'active' }, null);
+    });
+  });
+
+  /* 22.18 每日一报（19 楼自动汇总并推送） */
+  [d(-127), d(-126)].forEach((day, i) => db.insert('camp_daily_report', {
+    camp_id: summerId, report_date: day, day_no: 15 + i,
+    attendance: JSON.stringify({ expect: 15, present: 13, late: 1, leave: 1, absent: 1, rate: 93.3 }),
+    task_stat: JSON.stringify({ checkins: 14, solved: 96, minutes: 5040, avgSolved: 6.9 }),
+    makeup_stat: JSON.stringify({ total: 12, done: 8, rate: 66.7, overdue: 1 }),
+    roster_stat: JSON.stringify({ source: 'locked', add: 1, remove: 1, pending: 1 }),
+    safety: JSON.stringify({ out: 1, overdue: 1, stayPending: 1 }),
+    highlight: '第 3 场多校赛营内最好名次进入前十，A/B 题全员通过', issue: 'I 题通过率不足三成，已安排周四专题讲评',
+    content: `【2026 暑假集训 第 ${15 + i} 天】\n【考勤】应到 15，实到 13，迟到 1，请假 1，无故缺席 1，出勤率 93.3%。\n【训练】签到记录 14 条，完成题目 96 道（在训 5040 分钟），人均过题 6.9。\n【补题】待补 12 项，已完成 8 项，完成率 66.7%，逾期 1 项。\n【名单】当前名单来自锁定版，本期新增 1、移出 1、待审 1。\n【安全】外出未归 1（已电话确认），留校待审 1。`,
+    status: 'published', publisher: president.name, published_at: `${day} 22:10:00`, pushed: 1, push_at: `${day} 22:11:00`,
+  }, null));
+
+  /* 22.19 催办与预警日志（新场景，页面上能看到「已催过」且幂等不重复） */
+  [
+    { scene: 'ms_reg', biz: msRounds[4], mi: 12 }, { scene: 'ms_makeup', biz: msRounds[2], mi: 2 },
+    { scene: 'camp_fee', biz: summerId, mi: 12 }, { scene: 'camp_outing', biz: summerId, mi: 6 },
+    { scene: 'camp_confirm', biz: winterId, mi: null },
+  ].forEach((x, i) => db.insert('sys_remind_log', {
+    scene: x.scene, biz_id: x.biz, member_id: x.mi === null ? winterApproved[0] : msPool[x.mi].id,
+    node: 'deadline_1', sent_at: d(-6 + i), channel: 'inner', created_by: '系统',
+  }, null));
+
   console.log('[seed] 完成，数据量统计：');
   ['mem_member', 'mem_apply', 'mem_cert', 'qb_knowledge', 'qb_problem', 'trn_task', 'trn_assignment', 'trn_checkin', 'trn_score',
     'camp_camp', 'camp_schedule', 'team_team', 'ct_contest', 'ct_result', 'ct_fee_record', 'asm_record',
@@ -1689,7 +2038,10 @@ function main() {
     'qb_wrong_book', 'qb_favorite', 'qb_search_scheme', 'qb_problem_version', 'qb_testcase', 'qb_feedback', 'qb_knowledge_prereq', 'qb_mock_paper',
     'trn_stage', 'trn_alert_rule', 'trn_alert', 'trn_review', 'trn_task_template', 'trn_personal_plan', 'trn_resource', 'trn_point_rule', 'trn_point',
     'camp_leave', 'camp_plan_version', 'camp_material', 'camp_material_record', 'camp_member_extra', 'camp_safety_report', 'camp_notice', 'camp_course_feedback',
-    'ct_form_field', 'ct_reg_history', 'ct_trip', 'ct_doc', 'ct_team_score', 'sys_remind_log'].forEach((t) =>
+    'ct_form_field', 'ct_reg_history', 'ct_trip', 'ct_doc', 'ct_team_score', 'sys_remind_log',
+    'ms_series', 'ms_round', 'ms_account', 'ms_registration', 'ms_result', 'ms_solve', 'ms_import_batch', 'ms_makeup', 'ms_review',
+    'camp_roster_lock', 'camp_roster_change', 'camp_elimination', 'camp_fee_plan', 'camp_fee_payment', 'camp_stay_apply',
+    'camp_outing', 'camp_blacklist', 'camp_mentor_slot', 'camp_mentor_log', 'camp_entry_test', 'camp_team_rule', 'camp_daily_report'].forEach((t) =>
     console.log(`   ${t.padEnd(20)} ${db.value(`SELECT COUNT(*) AS c FROM ${t}`)}`));
   console.log('\n[seed] 演示账号：admin/admin123, president/123456, coach/123456, director/123456, member/123456, observer/123456');
   console.log('[seed] 启动服务：npm start  →  http://localhost:5178');

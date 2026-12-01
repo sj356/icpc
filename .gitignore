@@ -14,7 +14,7 @@ node_modules/
 **/data/*.db-wal
 **/data/*.db-shm
 **/data/*.db-journal
-**/data/*.bak
+**/data/*.bak*
 
 # HMAC/会话签名密钥：首次启动由 src/core/auth.js 自动生成，泄露即可伪造 token
 **/data/secret.key
@@ -42,7 +42,7 @@ Thumbs.db
 
 # ---------------------------------------------------------------------------
 # 明确保留（不加忽略）：
-#   backend/data/routes.txt        417 条接口清单，README 第 7 节以此对账
+#   backend/data/routes.txt        450 条接口清单，README 第 7 节以此对账
 #   backend/sql/schema-mysql.sql   MySQL 同构 DDL
 #   backend/test/**                冒烟与工具脚本
 # ---------------------------------------------------------------------------

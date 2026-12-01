@@ -10,8 +10,9 @@ import library from './views/library.js';
 import trngov from './views/trngov.js';
 import campgov from './views/campgov.js';
 import contestgov from './views/contestgov.js';
+import nxcgov from './views/nxcgov.js';
 
-const VIEWS = { ...core, ...people, ...content, ...events, ...intel, ...library, ...trngov, ...campgov, ...contestgov };
+const VIEWS = { ...core, ...people, ...content, ...events, ...intel, ...library, ...trngov, ...campgov, ...contestgov, ...nxcgov };
 
 const MENU = [
   { group: '总览', items: [{ key: 'dashboard', label: '工作台' }] },
@@ -46,6 +47,7 @@ const MENU = [
     { key: 'contests', label: '竞赛与报名', any: ['ct:read'] },
     { key: 'fees', label: '报销台账', any: ['ct:fee:read'] },
     { key: 'contestgov', label: '赛事治理台', any: ['ct:read'] },
+    { key: 'nxcgov', label: '非 XCPC 报名治理', any: ['ct:read'] },
   ] },
   { group: '画像与考核', items: [
     { key: 'profile', label: '能力画像与推荐', any: ['pf:read', 'trn:read'] },

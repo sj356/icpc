@@ -60,15 +60,16 @@ const PERMS = {
   ],
   vice_president: [
     'member:read', 'member:update', 'org:read', 'asm:read', 'asm:calculate', 'qb:read',
-    'trn:read', 'trn:assign', 'camp:read', 'camp:signup', 'team:read', 'ct:read', 'ct:register',
+    'trn:read', 'trn:assign', 'camp:read', 'camp:signup', 'team:read', 'ct:read', 'ct:register', 'ct:approve',
     'ct:fee:read', 'ct:fee:review', 'ct:notice', 'ct:role', 'ct:checkin', 'ct:issue',
+    'ct:form', 'ct:export', 'ct:trip',
     'pf:read', 'ntf:send', 'rpt:read', 'apply:read', 'apply:review',
     'change:create', 'change:review', 'appeal:read',
   ],
   director: [
     'member:read', 'member:update', 'org:read', 'asm:read', 'qb:read', 'trn:read',
     'trn:assign', 'camp:read', 'camp:signup', 'team:read', 'ct:read', 'ct:register',
-    'ct:fee:read', 'ct:fee:review', 'ct:notice', 'ct:checkin', 'ct:issue',
+    'ct:fee:read', 'ct:fee:review', 'ct:notice', 'ct:checkin', 'ct:issue', 'ct:form', 'ct:trip',
     'ntf:send', 'rpt:read', 'apply:read', 'apply:review',
     'change:create', 'change:review', 'appeal:read',
   ],

@@ -70,7 +70,7 @@ app.get('/api/meta/routes', (req, res) => {
   return res.json({ code: 0, msg: 'ok', data: uniq.sort((a, b) => a.path.localeCompare(b.path)) });
 });
 
-const modules = ['identity', 'member', 'organization', 'assessment', 'question', 'wrongbook', 'mockpaper', 'feedback', 'training', 'stage', 'alert', 'review', 'resource', 'camp', 'campgov', 'campsup', 'camplan', 'team', 'contest', 'contestgov', 'profile', 'notification', 'report'];
+const modules = ['identity', 'member', 'organization', 'assessment', 'question', 'wrongbook', 'mockpaper', 'feedback', 'training', 'stage', 'alert', 'review', 'resource', 'camp', 'campgov', 'campsup', 'camplan', 'team', 'contest', 'contestgov', 'contestnxc', 'profile', 'notification', 'report'];
 modules.forEach((name) => app.use('/api', require(`./modules/${name}`)));
 
 /* ------------------------------------------------------- 托管前端静态文件 */

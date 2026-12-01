@@ -58,6 +58,7 @@ function main() {
     'camp:read': '查看集训', 'camp:create': '建营', 'camp:update': '编辑营期', 'camp:signup': '集训报名', 'camp:approve': '报名审批', 'camp:schedule': '排课', 'camp:close': '结营',
     'team:read': '查看队伍', 'team:create': '建队', 'team:update': '队员调配',
     'ct:read': '查看赛事', 'ct:create': '发布赛事', 'ct:update': '编辑赛事', 'ct:register': '参赛报名', 'ct:approve': '报名审批', 'ct:result': '成绩录入', 'ct:fee:read': '查看报销', 'ct:fee:create': '登记报销', 'ct:fee:review': '报销审批', 'ct:fee:export': '导出报销',
+    'ct:form': '报名表单配置', 'ct:export': '导出参赛名单', 'ct:trip': '外出与材料审批',
     'pf:read': '查看画像', 'pf:survey': '填写量表', 'pf:recompute': '重算画像', 'pf:recommend': '生成推题',
     'ntf:read': '查看通知', 'ntf:send': '发送通知', 'rpt:read': '查看报表', 'rpt:export': '导出报表',
     'audit:read': '查看日志', 'audit:export': '导出日志', 'user:read': '查看账号', 'user:manage': '账号管理', 'trn:submit': '提交成绩',
@@ -1558,13 +1559,137 @@ function main() {
   leaveIds.forEach((lid, i) => { if (i !== 2) notify.push({ memberIds: [leaveDefs[i].m], title: `集训请假审批结果：${leaveDefs[i].st === 'approved' ? '通过' : leaveDefs[i].st === 'rejected' ? '驳回' : '已销假'}`, content: leaveDefs[i].note || '已处理', msgType: 'camp', bizRef: `leave:${lid}`, sender: coach.name }); });
   winterApproved.forEach((mid) => notify.push({ memberIds: [mid], title: '待办：补全紧急联系人', content: '寒假集训需登记紧急联系人与住宿方式，请在集训看板内补全。', msgType: 'camp', bizRef: 'extra:emergency', sender: coach.name }));
 
+  /* 20.16 非 XCPC 比赛报名管理（主题讨论 6「非XCPC比赛报名管理」41 条回复，迁移 007）
+     蓝桥杯被当成「通用报名 + 配置」的示范赛事：不新建 nxc_ 表、不按比赛复制代码 */
+  const lqId = contestIds[3];
+  const idcardOf = (i) => '42010120050101' + String(100 + i) + 'X';   // 演示占位证件号：生日固定 2005-01-01，顺序码递增
+  const phoneOf = (i) => '1380000' + String(2000 + i);                 // 文档通用占号段
+  db.update('ct_contest', lqId, {
+    reg_mode: 'both', division_config: JSON.stringify(['lq_cpp_a', 'lq_cpp_b', 'lq_java']),
+    official_url: 'https://www.lanqiao.cn', need_trip_approve: 1, remind_days: JSON.stringify([7, 3, 1]),
+    min_members: 1, max_members: 1, allow_waitlist: 1, team_quota: 4,
+  }, null);
+  [
+    { key: 'idcard', label: '身份证号', field_type: 'idcard', required: 1, sensitive: 1, help_text: '主办方注册用，与学籍一致', sort: 10 },
+    { key: 'phone', label: '联系手机', field_type: 'phone', required: 1, sensitive: 1, sort: 20 },
+    { key: 'group', label: '参赛组别', field_type: 'select', required: 1, options: JSON.stringify(['C/C++ A组', 'C/C++ B组', 'Java 组']), sort: 30 },
+    { key: 'teacher', label: '指导教师', field_type: 'text', max_length: 20, sort: 40 },
+    { key: 'photo', label: '一寸证件照', field_type: 'file', help_text: '上传后系统只存引用', sort: 50 },
+    { key: 'agree', label: '同意隐私与参赛条款', field_type: 'checkbox', required: 1, sort: 60 },
+  ].forEach((f) => db.insert('ct_form_field', { contest_id: lqId, ...f, created_by: coach.name }, null));
+
+  const lqRegs = db.all('SELECT * FROM ct_registration WHERE contest_id=? AND is_deleted=0 ORDER BY id', [lqId]);
+  lqRegs.forEach((r, i) => {
+    const m = db.jsonCol(r, 'snapshot', [])[0] || {};
+    const div = ['lq_cpp_a', 'lq_cpp_b', 'lq_java'][i % 3];
+    const fd = { idcard: idcardOf(i), phone: phoneOf(i), group: ['C/C++ A组', 'C/C++ B组', 'Java 组'][i % 3], teacher: coach.name, agree: 1 };
+    /* 名额 4：前 3 人通过，第 4 人候补第 1 位，第 5 人曾被驳回后重提，第 6 人撤回 */
+    const st = i < 3 ? 'approved' : (i === 3 ? 'waitlist' : (i === 4 ? 'pending' : 'withdrawn'));
+    db.update('ct_registration', r.id, {
+      apply_status: st, division: div, form_data: JSON.stringify(fd),
+      waitlist_pos: i === 3 ? 1 : null, resubmit_count: i === 4 ? 1 : 0,
+      approved_by: st === 'approved' ? coach.name : null, approved_at: st === 'approved' ? d(-6) : null,
+      fee_paid: i < 2 ? 1 : 0, paid_at: i < 2 ? d(-5) : null,
+      voucher_no: i < 2 ? `FIN-2026-${4100 + i}` : null,
+      reject_reason: i === 4 ? '身份证号与学籍不一致，请核对后重提' : null,
+      withdrawn_at: i === 5 ? d(-2) : null,
+    }, null);
+    const flow = [{ a: 'submit', f: null, t: 'pending' }];
+    if (st === 'approved') flow.push({ a: 'approve', f: 'pending', t: 'approved' });
+    if (st === 'waitlist') flow.push({ a: 'waitlist', f: 'pending', t: 'waitlist' });
+    if (i === 4) flow.push({ a: 'reject', f: 'pending', t: 'rejected' }, { a: 'resubmit', f: 'rejected', t: 'pending' });
+    if (st === 'withdrawn') flow.push({ a: 'approve', f: 'pending', t: 'approved' }, { a: 'withdraw', f: 'approved', t: 'withdrawn' });
+    flow.forEach((x, k) => db.insert('ct_reg_history', {
+      registration_id: r.id, contest_id: lqId, from_status: x.f, to_status: x.t, action: x.a,
+      actor: k === 0 ? (m.name || r.submitted_by) : coach.name, actor_role: k === 0 ? 'member' : 'coach',
+      reason: x.a === 'reject' ? '身份证号与学籍不一致，请核对后重提' : (x.a === 'waitlist' ? `正式名额已满，列入候补第 1 位` : null),
+      snapshot: JSON.stringify({ division: div, step: k }),
+    }, null));
+  });
+  notify.push({ memberIds: [lqRegs[3].member_id || lqRegs[3].id], title: '转入候补：第 16 届蓝桥杯（软件类）校内选拔', content: '正式名额 4 支已用完，你当前候补第 1 位，一旦有人退出会自动递补。', msgType: 'contest', bizRef: lqRegs[3].id, sender: coach.name });
+  const lqTrip = db.insert('ct_trip', {
+    contest_id: lqId, registration_id: lqRegs[0].id, leader_member_id: lqRegs[0].member_id || activeMembers[0].id,
+    depart_date: d(30), return_date: d(30), transport: 'rail', transport_no: 'G2025',
+    hotel: null, gather_info: '南门口 07:30 集合，统一乘地铁到考点', insurance_company: '平安学平险', insurance_no: 'PA-2026-0031',
+    emergency_contact: '李母', emergency_phone: '13800002999', member_ids: JSON.stringify(lqRegs.slice(0, 4).map((r) => r.member_id).filter(Boolean)),
+    approve_status: 'approved', approver: coach.name, approved_at: d(-1), budget_amount: 0,
+    note: '蓝桥杯当天往返，无需住宿',
+  }, null);
+  db.insert('ct_trip', {
+    contest_id: lqId, leader_member_id: activeMembers[2].id, depart_date: d(31), return_date: d(31), transport: 'metro',
+    gather_info: '各自到考点，提前 40 分钟到场', emergency_contact: '王父', emergency_phone: '13800002888',
+    member_ids: JSON.stringify([activeMembers[2].id]), approve_status: 'pending', budget_amount: 0, note: '个人赴考报备',
+  }, null);
+  lqRegs.slice(0, 5).forEach((r, i) => {
+    db.insert('ct_doc', {
+      contest_id: lqId, registration_id: r.id, member_id: r.member_id, doc_type: 'application',
+      name: `蓝桥杯报名表-${(db.jsonCol(r, 'snapshot', [])[0] || {}).name || r.id}`, ref: `sys_attachment: lq-form-${i + 1}.pdf`,
+      need_submit_official: 1, verified: i < 3 ? 1 : 0, verified_by: i < 3 ? coach.name : null, verified_at: i < 3 ? d(-3) : null,
+    }, null);
+    if (i < 2) db.insert('ct_doc', { contest_id: lqId, member_id: r.member_id, doc_type: 'photo', name: `一寸照-${(db.jsonCol(r, 'snapshot', [])[0] || {}).name}`, ref: `sys_attachment: lq-photo-${i + 1}.jpg`, need_submit_official: 1 }, null);
+  });
+
+  /* 天梯赛：证明「新增比赛只改配置」——组别、人数上下限、团体分都走同一套流程 */
+  const ttId = db.insert('ct_contest', {
+    code: db.nextCode('ct_contest', 'code', 'CT', 4), name: '2026 GPLT 天梯赛（团体程序设计天梯赛）', contest_type: 'other',
+    organizer: '教育部高等学校计算机类专业教学指导委员会', start_date: d(45), end_date: d(45), registration_deadline: d(20),
+    location: '线上（本校机房集中机考）', team_quota: 3, fee_per_team: 0, is_paid_school: 0, need_voucher: 0, status: 'registering',
+    reg_mode: 'team', division_config: JSON.stringify(['tt_a', 'tt_b', 'tt_c']), official_url: 'https://pintia.cn',
+    need_trip_approve: 0, remind_days: JSON.stringify([7, 3, 1]), min_members: 3, max_members: 5, allow_waitlist: 1,
+    notice: '每队 3-5 人，正式名单以团体分报名口径上报',
+  }, null);
+  [
+    { key: 'school_code', label: '学校编码', field_type: 'text', required: 1, sort: 10 },
+    { key: 'coach_sign', label: '领队签字', field_type: 'file', sort: 20 },
+  ].forEach((f) => db.insert('ct_form_field', { contest_id: ttId, ...f, created_by: coach.name }, null));
+  const ttTeams = teamIds.slice(0, 4);
+  ttTeams.forEach((tid, i) => {
+    const snap = db.all(`SELECT m.id,m.name,m.student_no,m.grade FROM team_member tm JOIN mem_member m ON m.id=tm.member_id WHERE tm.team_id=? AND tm.status='active' ORDER BY tm.seat`, [tid]);
+    const st = i < 3 ? 'approved' : 'waitlist';
+    const id = db.insert('ct_registration', {
+      contest_id: ttId, team_id: tid, snapshot: JSON.stringify(snap), apply_status: st,
+      division: ['tt_a', 'tt_a', 'tt_b', 'tt_c'][i], waitlist_pos: st === 'waitlist' ? 1 : null,
+      form_data: JSON.stringify({ school_code: '10422' }), fee_amount: 0, submitted_by: (snap[0] || {}).name || coach.name,
+      approved_by: st === 'approved' ? coach.name : null, approved_at: st === 'approved' ? d(8) : null,
+    }, null);
+    db.insert('ct_reg_history', { registration_id: id, contest_id: ttId, from_status: 'pending', to_status: st, action: st === 'approved' ? 'approve' : 'waitlist', actor: coach.name, actor_role: 'coach', snapshot: JSON.stringify({ team: (db.get('SELECT name FROM team_team WHERE id=?', [tid]) || {}).name }) }, null);
+    if (st === 'approved') snap.slice(0, 5).forEach((m, k) => db.insert('ct_result', {
+      contest_id: ttId, team_id: tid, member_id: m.id, score: ri(60, 200), division: ['tt_a', 'tt_a', 'tt_b'][i],
+      rank_national: ri(80, 1200), source: 'import', medal: 'none', archived_at: d(-20),
+    }, null));
+  });
+  ['tt_a', 'tt_b'].forEach((dv, i) => {
+    const rows = db.all(`SELECT r.team_id, COUNT(*) AS c, SUM(IFNULL(r.score,0)) AS s FROM ct_result r WHERE r.contest_id=? AND r.division=? AND r.is_deleted=0 GROUP BY r.team_id ORDER BY s DESC`, [ttId, dv]);
+    rows.forEach((x, k) => db.insert('ct_team_score', {
+      contest_id: ttId, team_id: x.team_id, division: dv, member_count: x.c, individual_sum: x.s, bonus: 0,
+      total_score: x.s, rank_in_school: k + 1, rank_national: ri(20, 300), school: '中南民族大学',
+      computed_at: d(9), note: '天梯赛按队内前 5 名累加',
+    }, null));
+  });
+  /* 码蹄杯：另一套配置（个人 + 团队混报，无差旅），再证一次配置化 */
+  const mtcId = db.insert('ct_contest', {
+    code: db.nextCode('ct_contest', 'code', 'CT', 4), name: '2026 码蹄杯全国大学生程序设计大赛', contest_type: 'other',
+    organizer: '中国计算机学会普及工作委员会', start_date: d(70), end_date: d(72), registration_deadline: d(40),
+    location: '线上', team_quota: 6, fee_per_team: 0, status: 'announce', reg_mode: 'both',
+    division_config: JSON.stringify(['mt_team', 'mt_personal']), official_url: 'https://matianbei.example.cn',
+    remind_days: JSON.stringify([10, 5, 2]), min_members: 2, max_members: 3, allow_waitlist: 1,
+  }, null);
+  db.insert('ct_form_field', { contest_id: mtcId, key: 'team_members_confirm', label: '队员确认函', field_type: 'file', required: 1, sort: 10 }, null);
+
+  /* 催办日志（幂等扫描的既成记录，页面上能看到「已催过」） */
+  lqRegs.slice(2, 5).forEach((r, i) => db.insert('sys_remind_log', {
+    scene: i === 0 ? 'contest_pay' : 'contest_reg', biz_id: lqId, member_id: r.member_id || activeMembers[i].id,
+    node: 'deadline_3', sent_at: d(-3), channel: 'inner', created_by: coach.name,
+  }, null));
+
   console.log('[seed] 完成，数据量统计：');
   ['mem_member', 'mem_apply', 'mem_cert', 'qb_knowledge', 'qb_problem', 'trn_task', 'trn_assignment', 'trn_checkin', 'trn_score',
     'camp_camp', 'camp_schedule', 'team_team', 'ct_contest', 'ct_result', 'ct_fee_record', 'asm_record',
     'pf_capability', 'pf_recommend', 'ntf_message', 'sys_audit', 'sys_user',
     'qb_wrong_book', 'qb_favorite', 'qb_search_scheme', 'qb_problem_version', 'qb_testcase', 'qb_feedback', 'qb_knowledge_prereq', 'qb_mock_paper',
     'trn_stage', 'trn_alert_rule', 'trn_alert', 'trn_review', 'trn_task_template', 'trn_personal_plan', 'trn_resource', 'trn_point_rule', 'trn_point',
-    'camp_leave', 'camp_plan_version', 'camp_material', 'camp_material_record', 'camp_member_extra', 'camp_safety_report', 'camp_notice', 'camp_course_feedback'].forEach((t) =>
+    'camp_leave', 'camp_plan_version', 'camp_material', 'camp_material_record', 'camp_member_extra', 'camp_safety_report', 'camp_notice', 'camp_course_feedback',
+    'ct_form_field', 'ct_reg_history', 'ct_trip', 'ct_doc', 'ct_team_score', 'sys_remind_log'].forEach((t) =>
     console.log(`   ${t.padEnd(20)} ${db.value(`SELECT COUNT(*) AS c FROM ${t}`)}`));
   console.log('\n[seed] 演示账号：admin/admin123, president/123456, coach/123456, director/123456, member/123456, observer/123456');
   console.log('[seed] 启动服务：npm start  →  http://localhost:5178');

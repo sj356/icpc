@@ -254,7 +254,9 @@ const login = async (u, p) => (await req('POST', '/auth/login', { username: u, p
     const cal = await req('GET', '/contests/calendar', undefined, memberT);
     check('赛程含紧急倒计时', cal.data.some((c) => c.daysLeft !== null), cal.data.slice(0, 2));
     const regNoTeam = await req('POST', `/contests/${ct.data.id}/register`, {}, presidentT);
-    check('报名必须指定队伍或个人', regNoTeam.code !== 0, regNoTeam);
+    check('省略 member_id 时按当前账号身份报名（个人）', regNoTeam.code === 0 && regNoTeam.data.status === 'pending', regNoTeam);
+    const regNoWho = await req('POST', `/contests/${ct.data.id}/register`, {}, admin);
+    check('无会员身份的账号仍需显式指定对象（40081）', Number(regNoWho.code) === 40081, regNoWho);
     const busySet = new Set();
     (await req('GET', '/teams?size=50', undefined, presidentT)).data.list
       .forEach((t) => (t.members || []).filter((x) => x.status === 'active').forEach((x) => busySet.add(x.member_id)));
@@ -1594,6 +1596,254 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       let xBlocked = 0;
       for (const [m, u, b] of xGates) { const r = await req(m, u, b, memberT); if (r.code !== 0) xBlocked += 1; }
       check(`会员越权写操作全部被拦（${xBlocked}/${xGates.length}）`, xBlocked === xGates.length, { xBlocked });
+    }
+    console.log('\n[48] 非 XCPC 比赛报名管理（主题讨论 6「6、非XCPC比赛报名管理」41 条回复，迁移 007）');
+    {
+      const dayPlus = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+      const mems = ((await req('GET', '/members?status=active&size=20', undefined, coachT)).data.list || []).map((m) => m.id);
+      const pick = mems.slice(0, 6);
+
+      /* ---- 建赛：配置化报名（个人赛 + 两个组别 + 名额 2 + 候补开启） ---- */
+      const nc = await req('POST', '/contests', {
+        name: '冒烟：蓝桥杯软件类选拔', contest_type: 'lanqiao', start_date: dayPlus(25), end_date: dayPlus(25),
+        registration_deadline: dayPlus(15), team_quota: 2, fee_per_team: 300, need_voucher: 1,
+        reg_mode: 'personal', division_config: ['lq_cpp_a', 'lq_cpp_b'], min_members: 1, max_members: 1,
+        allow_waitlist: 1, remind_days: [7, 3, 1], need_trip_approve: 1, official_url: 'https://www.lanqiao.cn', notify: false,
+      }, coachT);
+      check('非XCPC赛事建立并带报名配置', nc.code === 0 && !!nc.data.id, nc.data);
+      const nid = nc.data.id;
+      const nd = await req('GET', `/contests/${nid}`, undefined, coachT);
+      check('赛事详情回显报名模式与组别配置', nd.data.modeLabel === '仅个人赛' && nd.data.divisionOptions.length === 2, { mode: nd.data.modeLabel, div: nd.data.divisionOptions });
+
+      /* ---- ① 报名表单字段模板 ---- */
+      const ff = await req('POST', `/contests/${nid}/form-fields`, { rows: [
+        { key: 'idcard', label: '身份证号', field_type: 'idcard', required: 1, sensitive: 1, sort: 10 },
+        { key: 'phone', label: '联系手机', field_type: 'phone', required: 1, sensitive: 1, sort: 20 },
+        { key: 'group', label: '参赛组别', field_type: 'select', required: 1, options: ['C/C++ A组', 'C/C++ B组'], sort: 30 },
+        { key: 'teacher', label: '指导教师', field_type: 'text', max_length: 20, sort: 40 },
+        { key: 'agree', label: '同意参赛条款', field_type: 'checkbox', required: 1, sort: 50 },
+      ] }, coachT);
+      check('字段模板一次存 5 项', ff.code === 0 && ff.data.total === 5, ff.data);
+      check('字段 key 非法被拒（40209）', Number((await req('POST', `/contests/${nid}/form-fields`, { rows: [{ key: '9x', label: 'x', field_type: 'text' }] }, coachT)).code) === 40209);
+      check('下拉字段缺候选被拒（40209）', Number((await req('POST', `/contests/${nid}/form-fields`, { rows: [{ key: 'kk', label: 'x', field_type: 'select' }] }, coachT)).code) === 40209);
+      check('rows 为空被拒（40208）', Number((await req('POST', `/contests/${nid}/form-fields`, { rows: [] }, coachT)).code) === 40208);
+      check('会员无 ct:form 不能改模板', (await req('POST', `/contests/${nid}/form-fields`, { rows: [{ key: 'zz', label: 'z', field_type: 'text' }] }, memberT)).__status === 403);
+      const ecl = await req('GET', `/contests/${nid}/export-columns`, undefined, coachT);
+      check('导出列 = 内置 10 列 + 自定义 5 列', ecl.code === 0 && ecl.data.custom.length === 5 && ecl.data.builtin.length === 10, ecl.data && ecl.data.custom.length);
+
+      /* ---- 表单校验：五种非法输入都要被拦 ---- */
+      const form = (over) => Object.assign({ idcard: '42010120050101100X', phone: '13800002001', group: 'C/C++ A组', teacher: '刘卫平', agree: 1 }, over || {});
+      const reg = (mid, div, fd) => req('POST', `/contests/${nid}/register`, { member_id: mid, division: div, form_data: fd, fee: 300 }, coachT);
+      check('必填缺失被拒（40210）', Number((await reg(pick[5], 'lq_cpp_a', { phone: '13800002006', group: 'C/C++ A组', agree: 1 })).code) === 40210);
+      check('身份证格式错被拒（40210）', Number((await reg(pick[5], 'lq_cpp_a', form({ idcard: '420101200501' }))).code) === 40210);
+      check('手机号格式错被拒（40210）', Number((await reg(pick[5], 'lq_cpp_a', form({ phone: '23800002006' }))).code) === 40210);
+      check('下拉越界取值被拒（40210）', Number((await reg(pick[5], 'lq_cpp_a', form({ group: 'D组' }))).code) === 40210);
+      check('勾选必填未勾被拒（40210）', Number((await reg(pick[5], 'lq_cpp_a', form({ agree: 0 }))).code) === 40210);
+      check('文本超长被拒（40210）', Number((await reg(pick[5], 'lq_cpp_a', form({ teacher: '指'.repeat(25) }))).code) === 40210);
+      check('组别不在赛事配置内被拒（40220）', Number((await reg(pick[5], 'tt_a', form())).code) === 40220);
+      check('个人赛禁止按队报名（40219）', Number((await req('POST', `/contests/${nid}/register`, { team_id: 1, form_data: form() }, coachT)).code) === 40219);
+      const gA = await reg(pick[0], 'lq_cpp_a', form());
+      const gB = await reg(pick[1], 'lq_cpp_b', form({ group: 'C/C++ B组', phone: '13800002002' }));
+      const gC = await reg(pick[2], 'lq_cpp_a', form({ phone: '13800002003' }));
+      const gD = await reg(pick[3], 'lq_cpp_a', form({ phone: '13800002004' }));
+      check('四人报名均进入待审', [gA, gB, gC, gD].every((r) => r.code === 0 && r.data.status === 'pending'), [gA, gB, gC, gD].map((r) => r.data && r.data.status));
+      const gDup = await reg(pick[0], 'lq_cpp_a', form());
+      check('同一人重复报名被拒（40084）', Number(gDup.code) === 40084, gDup.msg);
+
+      /* ---- ③ 名额候补：满员自动排队，位次递增 ---- */
+      check('审批 A 通过', (await req('POST', `/contests/registrations/${gA.data.id}/approve`, { pass: true }, coachT)).data.status === 'approved');
+      check('审批 B 通过', (await req('POST', `/contests/registrations/${gB.data.id}/approve`, { pass: true }, coachT)).data.status === 'approved');
+      const ac = await req('POST', `/contests/registrations/${gC.data.id}/approve`, { pass: true }, coachT);
+      check('名额满自动转候补第 1 位', ac.data.status === 'waitlist' && ac.data.waitlistPos === 1, ac.data);
+      const ad = await req('POST', `/contests/registrations/${gD.data.id}/approve`, { pass: true }, coachT);
+      check('第二人候补位次递增', ad.data.status === 'waitlist' && ad.data.waitlistPos === 2, ad.data);
+      const wl1 = await req('GET', `/contests/${nid}/waitlist`, undefined, coachT);
+      check('候补队列按位次可读且 approved 不含候补', wl1.data.total === 2 && wl1.data.approved === 2, wl1.data && { t: wl1.data.total, a: wl1.data.approved });
+
+      /* ---- ② 取消资格 → 自动递补（讨论区第 27/28 楼要的闭环） ---- */
+      check('取消已通过资格必须写原因（40215）', Number((await req('POST', `/contests/registrations/${gA.data.id}/approve`, { pass: false }, coachT)).code) === 40215);
+      const cancel = await req('POST', `/contests/registrations/${gA.data.id}/approve`, { pass: false, reason: '该队员已代表其他学校参赛' }, coachT);
+      check('取消资格并自动递补候补第 1 位', cancel.data.status === 'rejected' && cancel.data.promoted === 1, cancel.data);
+      const wl2 = await req('GET', `/contests/${nid}/waitlist`, undefined, coachT);
+      check('递补后候补队列只剩 1 人', wl2.data.total === 1 && wl2.data.approved === 2, wl2.data && { t: wl2.data.total, a: wl2.data.approved });
+      const cHis = await req('GET', `/contest-registrations/${gC.data.id}/history`, undefined, coachT);
+      const cActs = cHis.data.list.map((x) => x.action);
+      check('留痕覆盖 提交→候补→递补 全链条', ['submit', 'waitlist', 'promote'].every((a) => cActs.includes(a)), cActs);
+
+      /* ---- ② 状态机：重提规则 ---- */
+      check('非驳回状态不能重提（40212）', Number((await req('POST', `/contest-registrations/${gB.data.id}/resubmit`, { form_data: form() }, coachT)).code) === 40212);
+      check('候补状态不能重提（40212）', Number((await req('POST', `/contest-registrations/${gD.data.id}/resubmit`, {}, coachT)).code) === 40212);
+      const rejB = await req('POST', `/contests/registrations/${gB.data.id}/approve`, { pass: false, reason: '证明材料不足' }, coachT);
+      check('已通过报名可退回补材料并即时递补候补', rejB.data.status === 'rejected' && rejB.data.promoted === 1, rejB.data);
+      const rsB = await req('POST', `/contest-registrations/${gB.data.id}/resubmit`, { form_data: form({ teacher: '张老师' }), reason: '已补指导教师签字' }, coachT);
+      check('驳回后重新提交回到待审', rsB.data.status === 'pending' && rsB.data.resubmitCount === 1, rsB.data);
+      const rsAgain = await req('POST', `/contest-registrations/${gB.data.id}/resubmit`, {}, coachT);
+      check('待审状态不可再次重提', Number(rsAgain.code) === 40212);
+      const abB = await req('POST', `/contests/registrations/${gB.data.id}/approve`, { pass: true }, coachT);
+      check('重提后名额仍满则排到候补末尾', abB.data.status === 'waitlist' && abB.data.waitlistPos === 1, abB.data);
+      check('候补状态可不写原因直接撤回', (await req('POST', `/contest-registrations/${gB.data.id}/withdraw`, {}, coachT)).data.status === 'withdrawn');
+
+      /* ---- 撤回 → 递补：队列空时不误发资格 ---- */
+      check('已通过撤回必须写原因（40215）', Number((await req('POST', `/contest-registrations/${gC.data.id}/withdraw`, {}, coachT)).code) === 40215);
+      const wd = await req('POST', `/contest-registrations/${gC.data.id}/withdraw`, { reason: '课程冲突' }, coachT);
+      check('撤回成功且候补队列已空时不递补', wd.data.status === 'withdrawn' && wd.data.promoted.length === 0, wd.data);
+      check('重复撤回被拒（40213）', Number((await req('POST', `/contest-registrations/${gC.data.id}/withdraw`, { reason: '再试' }, coachT)).code) === 40213);
+      const gE = await reg(pick[4], 'lq_cpp_a', form({ phone: '13800002005' }));
+      check('E 报名待审', gE.data.status === 'pending', gE.data);
+      check('E 审批通过（空出的名额先补给正式候选人）', (await req('POST', `/contests/registrations/${gE.data.id}/approve`, { pass: true }, coachT)).data.status === 'approved');
+      const gF = await reg(pick[5], 'lq_cpp_a', form({ phone: '13800002006' }));
+      const af = await req('POST', `/contests/registrations/${gF.data.id}/approve`, { pass: true }, coachT);
+      check('F 遇名额满转候补', af.data.status === 'waitlist' && af.data.waitlistPos === 1, af.data);
+      check('强制转正必须留原因（40001）', Number((await req('POST', `/contest-registrations/${gF.data.id}/promote`, {}, coachT)).code) === 40001);
+      const fp = await req('POST', `/contest-registrations/${gF.data.id}/promote`, { reason: '替补受伤队员，教练特批' }, coachT);
+      check('强制转正可越位且计数含特批', fp.data.status === 'approved' && fp.data.used === 3 && fp.data.quota === 2, fp.data);
+      check('已转正无需再转正', Number((await req('POST', `/contest-registrations/${gF.data.id}/promote`, { reason: '重复' }, coachT)).code) === 40214);
+      const wq = await req('GET', `/contests/${nid}/waitlist`, undefined, coachT);
+      check('链路结束时名额已满且无候补', wq.data.approved === 3 && wq.data.total === 0, wq.data && { a: wq.data.approved, t: wq.data.total });
+      /* 反证：会员只能操作本人报名，替别人撤回 / 重提必须被拦 */
+      const otherMid = mems.find((x) => !pick.includes(x) && Number(x) !== Number(me.data.memberId));
+      const gX = await reg(otherMid, 'lq_cpp_a', form({ phone: '13800002009' }));
+      const xw = await req('POST', `/contest-registrations/${gX.data.id}/withdraw`, { reason: '替别人撤回' }, memberT);
+      check('非本人不能撤回他人报名（40232）', Number(xw.code) === 40232, xw);
+      await req('POST', `/contests/registrations/${gX.data.id}/approve`, { pass: false, reason: '材料待补' }, coachT);
+      const xr = await req('POST', `/contest-registrations/${gX.data.id}/resubmit`, {}, memberT);
+      check('非本人不能重提他人报名（40232）', Number(xr.code) === 40232, xr);
+
+      /* ---- ⑤ 名单导出与敏感字段 ---- */
+      const det = await req('GET', `/contests/${nid}`, undefined, coachT);
+      check('详情接口不下发裸 form_data', det.code === 0 && det.data.registrations.every((r) => r.form_data === undefined), det.data.registrations[0] && Object.keys(det.data.registrations[0]).includes('form_data'));
+      check('详情 formData 已脱敏', det.data.registrations.some((r) => r.formData && /4201\*+/.test(String(r.formData.idcard))), det.data.registrations.map((r) => r.formData && r.formData.idcard)[0]);
+      const expC = await req('GET', `/contests/${nid}/registrations/export?template=custom`, undefined, coachT);
+      check('custom 模板默认脱敏导出', expC.__status === 200 && /身份证号/.test(expC.raw || '') && /\*{4,}/.test(expC.raw || ''), (expC.raw || '').slice(0, 120));
+      const expP = await req('GET', `/contests/${nid}/registrations/export?template=custom&plain=1`, undefined, coachT);
+      check('plain=1 出明文证件号', expP.__status === 200 && /42010120050101/.test(expP.raw || ''), (expP.raw || '').slice(0, 120));
+      const expM = await req('GET', `/contests/${nid}/registrations/export?template=custom&plain=1`, undefined, memberT);
+      check('无 ct:export 明文导出被拒 403', expM.__status === 403, expM.msg);
+      check('会员可导出脱敏台账', (await req('GET', `/contests/${nid}/registrations/export?template=builtin`, undefined, memberT)).__status === 200);
+
+      /* ---- ④ 组别统计与团体总分（另建团队赛证明同一套流程） ---- */
+      const dv0 = await req('GET', `/contests/${nid}/divisions`, undefined, coachT);
+      check('组别统计按报名与成绩聚合', dv0.code === 0 && dv0.data.list.length >= 2, dv0.data && dv0.data.list.length);
+      const tc = await req('POST', '/contests', { name: '冒烟：天梯赛团体赛', contest_type: 'other', start_date: dayPlus(40), registration_deadline: dayPlus(30), team_quota: 5, reg_mode: 'team', division_config: ['tt_a', 'tt_b'], min_members: 3, max_members: 5, notify: false }, coachT);
+      const tid = tc.data.id;
+      check('团队赛建立（同一套报名流程）', tc.code === 0 && (await req('GET', `/contests/${tid}`, undefined, coachT)).data.modeLabel === '仅团队赛', tc.data);
+      check('无成绩时算团体分被拒（40223）', Number((await req('POST', `/contests/${tid}/team-scores/compute`, {}, coachT)).code) === 40223);
+      const teamList = ((await req('GET', '/teams?size=20', undefined, coachT)).data.list || []).map((t) => t.id).slice(0, 2);
+      const rsIn = await req('POST', `/contests/${tid}/results`, { rows: [
+        { team_id: teamList[0], member_id: pick[0], score: 120, division: 'tt_a', source: 'import' },
+        { team_id: teamList[0], member_id: pick[1], score: 100, division: 'tt_a', source: 'import' },
+        { team_id: teamList[1], member_id: pick[2], score: 150, division: 'tt_a', source: 'import' },
+        { team_id: teamList[1], member_id: pick[3], score: 90, division: 'tt_b', source: 'manual', rank_national: 88 },
+      ] }, coachT);
+      check('成绩可按组别与来源批量导入', rsIn.code === 0, rsIn.data || rsIn.msg);
+      check('非法组别成绩被拒', Number((await req('POST', `/contests/${tid}/results`, { rows: [{ team_id: teamList[0], score: 1, division: 'tt_x' }] }, coachT)).code) !== 0);
+      const ts = await req('POST', `/contests/${tid}/team-scores/compute`, { bonus: 10 }, coachT);
+      check('团体总分按队生成并排名', ts.code === 0 && ts.data.written >= 2 && ts.data.list[0].rank_in_school === 1, ts.data && ts.data.written);
+      const tsTop = (ts.data.list || [])[0];
+      check('团体分 = 个人分累加 + 附加分', Number(tsTop.total_score) === Number(tsTop.individual_sum) + 10, tsTop);
+      const ts1 = await req('POST', `/contests/${tid}/team-scores/compute`, { top_n: 1 }, coachT);
+      check('支持只取队内前 N 名计分', ts1.code === 0 && ts1.data.list.some((x) => /前 1 名/.test(x.note || '')), ts1.data && ts1.data.list.map((x) => x.note));
+      const tsu = await req('POST', `/contest-team-scores/${(ts.data.list || [])[0].id}`, { rank_national: 36, school: '中南民族大学' }, coachT);
+      check('可回填外部团体全国名次', tsu.code === 0 && tsu.data.changed.includes('rank_national'), tsu.data);
+      check('团体分空字段更新被拒（40001）', Number((await req('POST', `/contest-team-scores/${ts.data.list[0].id}`, {}, coachT)).code) === 40001);
+
+      /* ---- ⑥ 外出参赛与差旅安全登记 ---- */
+      check('缺紧急联系人被拒（40226）', Number((await req('POST', `/contests/${nid}/trips`, { leader_member_id: pick[0], depart_date: dayPlus(25), return_date: dayPlus(25), transport: 'rail' }, coachT)).code) === 40226);
+      check('紧急联系人手机号非法（40218）', Number((await req('POST', `/contests/${nid}/trips`, { leader_member_id: pick[0], emergency_contact: '李母', emergency_phone: '23800002999', depart_date: dayPlus(25), return_date: dayPlus(25) }, coachT)).code) === 40218);
+      check('返程早于出发被拒（40224）', Number((await req('POST', `/contests/${nid}/trips`, { leader_member_id: pick[0], emergency_contact: '李母', emergency_phone: '13800002999', depart_date: dayPlus(25), return_date: dayPlus(24) }, coachT)).code) === 40224);
+      check('领队不存在被拒', Number((await req('POST', `/contests/${nid}/trips`, { leader_member_id: 999999, emergency_contact: '李母', emergency_phone: '13800002999' }, coachT)).code) === 40404);
+      const tp = await req('POST', `/contests/${nid}/trips`, { leader_member_id: pick[0], registration_id: gD.data.id, depart_date: dayPlus(25), return_date: dayPlus(26), transport: 'rail', transport_no: 'G2025', hotel: '光谷大酒店', gather_info: '南门 07:30 集合', insurance_company: '平安', insurance_no: 'PA-2026-0001', emergency_contact: '李母', emergency_phone: '13800002999', member_ids: [pick[0], pick[1]], budget_amount: 1200 }, coachT);
+      check('行程登记进入待审批', tp.code === 0 && tp.data.status === 'pending' && tp.data.needApprove === 1, tp.data);
+      check('驳回外出要写原因（40215）', Number((await req('POST', `/contest-trips/${tp.data.id}/approve`, { pass: false }, coachT)).code) === 40215);
+      const tpa = await req('POST', `/contest-trips/${tp.data.id}/approve`, { pass: true }, coachT);
+      check('外出审批通过', tpa.code === 0 && tpa.data.status === 'approved', tpa.data);
+      check('重复审批被拒（40225）', Number((await req('POST', `/contest-trips/${tp.data.id}/approve`, { pass: true }, coachT)).code) === 40225);
+      const tpf = await req('POST', `/contest-trips/${tp.data.id}/finish`, { settle_amount: 1180 }, coachT);
+      check('归来销假并回填实际花费', tpf.code === 0 && tpf.data.status === 'done' && tpf.data.settleAmount === 1180, tpf.data);
+      const tpd = await req('GET', `/contests/${nid}/trips`, undefined, coachT);
+      check('行程列表带交通与状态标签', tpd.data.list[0].transportLabel === '高铁/动车' && tpd.data.list[0].statusLabel === '已归来销假', tpd.data.list[0] && [tpd.data.list[0].transportLabel, tpd.data.list[0].statusLabel]);
+      check('未批准的行程不能销假', Number((await req('POST', `/contest-trips/${(await req('POST', `/contests/${nid}/trips`, { leader_member_id: pick[1], emergency_contact: '王父', emergency_phone: '13800002888', depart_date: dayPlus(25), return_date: dayPlus(25) }, coachT)).data.id}/finish`, {}, coachT)).code) === 40225);
+      const tpEdit = await req('PATCH', `/contest-trips/${tp.data.id}`, { hotel: '如家酒店' }, coachT);
+      check('行程可修改（含分房与集合信息）', tpEdit.code === 0 && tpEdit.data.changed.includes('hotel'), tpEdit.data);
+
+      /* ---- ⑦ 参赛材料归档 ---- */
+      const dc = await req('POST', `/contests/${nid}/docs`, { rows: [
+        { member_id: pick[0], doc_type: 'application', name: '蓝桥杯报名表-甲', ref: 'sys_attachment: a.pdf', need_submit_official: 1 },
+        { member_id: pick[0], doc_type: 'photo', name: '一寸照-甲', ref: 'sys_attachment: a.jpg' },
+        { member_id: pick[1], doc_type: 'idcard', name: '身份证正反面-乙', ref: 'sys_attachment: b.jpg' },
+      ] }, coachT);
+      check('一次登记 3 份材料', dc.code === 0 && dc.data.created.length === 3, dc.data);
+      const dcDup = await req('POST', `/contests/${nid}/docs`, { rows: [{ member_id: pick[0], doc_type: 'application', name: '蓝桥杯报名表-甲' }] }, coachT);
+      check('重复材料自动跳过不产生脏数据', dcDup.data.created.length === 0 && dcDup.data.skipped.length === 1, dcDup.data);
+      check('材料类型非法被拒', Number((await req('POST', `/contests/${nid}/docs`, { rows: [{ member_id: pick[0], doc_type: 'xxx', name: 'x' }] }, coachT)).code) === 40002);
+      const dls = await req('GET', `/contests/${nid}/docs?docType=application`, undefined, coachT);
+      check('按类型过滤但统计仍覆盖全类型', dls.data.list.length === 1 && dls.data.stats.reduce((a, x) => a + x.count, 0) === 3, dls.data && dls.data.stats.slice(0, 3));
+      const dvr = await req('POST', `/contest-docs/${dc.data.created[0]}/verify`, { pass: true }, coachT);
+      check('管理员核验材料', dvr.code === 0 && dvr.data.verified === 1, dvr.data);
+      check('已核验材料禁止删除（40228）', Number((await req('DELETE', `/contest-docs/${dc.data.created[0]}`, {}, coachT)).code) === 40228);
+      check('未核验材料可删除', (await req('DELETE', `/contest-docs/${dc.data.created[1]}`, {}, coachT)).code === 0);
+
+      /* ---- ⑨ 缴费对账 ---- */
+      const fa0 = await req('GET', `/contests/${nid}/fee-audit`, undefined, coachT);
+      check('对账给出生成态应收/实收/欠费', fa0.code === 0 && fa0.data.due >= 300 && fa0.data.unpaidList.length >= 1, fa0.data && { due: fa0.data.due, paid: fa0.data.paid, un: fa0.data.unpaidCount });
+      check('金额与应收不一致需说明（40229）', Number((await req('POST', `/contests/${nid}/fee-audit/mark`, { ids: [gD.data.id], amount: 1 }, coachT)).code) === 40229);
+      const fm = await req('POST', `/contests/${nid}/fee-audit/mark`, { ids: [gD.data.id], voucher_no: 'FIN-SMOKE-9001' }, coachT);
+      check('批量登记缴费生效', fm.code === 0 && fm.data.count === 1, fm.data);
+      const fa1 = await req('GET', `/contests/${nid}/fee-audit`, undefined, coachT);
+      check('票据齐全率随凭证更新', fa1.data.paidCount >= 1 && fa1.data.voucherRate === 100, fa1.data && { p: fa1.data.paidCount, v: fa1.data.voucherRate });
+      check('会员无报销权限看不了对账', (await req('GET', `/contests/${nid}/fee-audit`, undefined, memberT)).__status === 403);
+
+      /* ---- ⑩ 催办扫描（幂等 + 参数校验顺序） ---- */
+      const rp = await req('GET', `/contests/${nid}/remind-preview`, undefined, coachT);
+      check('催办预览给出节点与目标人数', rp.code === 0 && rp.data.nodes.length === 3 && rp.data.targets.notRegistered > 0, rp.data && rp.data.targets);
+      const win = await req('POST', `/contests/${nid}/reminders/scan`, {}, coachT);
+      check('未进窗口早退并提示可手动补发', win.code === 0 && win.data.sent === 0 && /ignore_window/.test(win.data.reason || ''), win.data);
+      check('场景非法在早退前就要拒', Number((await req('POST', `/contests/${nid}/reminders/scan`, { scenes: ['contest_x'] }, coachT)).code) === 40002);
+      const sc = await req('POST', `/contests/${nid}/reminders/scan`, { ignore_window: 1 }, coachT);
+      check('手动补发催办成功下发', sc.code === 0 && sc.data.totalSent > 0, sc.data);
+      const sc2 = await req('POST', `/contests/${nid}/reminders/scan`, { ignore_window: 1 }, coachT);
+      check('同节点重复扫描不重发', sc2.code === 0 && sc2.data.totalSent === 0 && Object.values(sc2.data.scenes).every((x) => x.duplicated >= 0), sc2.data && sc2.data.totalSent);
+      const noEnd = await req('POST', '/contests', { name: '冒烟：无截止赛事', contest_type: 'other', start_date: dayPlus(60), notify: false }, coachT);
+      check('无报名截止时间的赛事不能催办（40231）', Number((await req('POST', `/contests/${noEnd.data.id}/reminders/scan`, {}, coachT)).code) === 40231);
+      check('催办节点非法被拒（40230）', Number((await req('PATCH', `/contests/${nid}`, { remind_days: [] }, coachT), await req('POST', `/contests/${nid}/reminders/scan`, {}, coachT)).code) === 40230);
+
+      /* ---- ⑧ 参赛履历与我的报名 ---- */
+      const pv = await req('GET', `/members/${pick[0]}/contests`, undefined, coachT);
+      const pvRow = (pv.data.list || []).find((x) => x.contest_id === nid);
+      check('会员参赛履历含状态与成绩', pv.code === 0 && !!pvRow && !!pvRow.statusLabel, pv.data && pv.data.summary);
+      const pv2 = await req('GET', `/members/${pick[2]}/contests`, undefined, coachT);
+      check('履历去重统计参赛场次', pv2.code === 0 && pv2.data.summary.contests >= 1, pv2.data && pv2.data.summary);
+      const mine = await req('GET', '/my/registrations', undefined, memberT);
+      check('学员端「我的报名」可读且带可重提标记', mine.code === 0 && Array.isArray(mine.data.list), mine.data && mine.data.total);
+
+      /* ---- 总览与字段删除保护 ---- */
+      const sum = await req('GET', `/contests/${nid}/nxc-summary`, undefined, coachT);
+      check('非XCPC治理总览 10 项齐全', sum.code === 0 && sum.data.items.length === 10, sum.data && sum.data.items.length);
+      check('总览点亮表单/候补/差旅/材料四项', sum.data.items[0].ok && sum.data.items[5].count >= 2 && sum.data.items[6].count >= 2 && sum.data.items[2].count >= 0, sum.data.items.map((x) => x.count));
+      const sum0 = await req('GET', `/contests/${noEnd.data.id}/nxc-summary`, undefined, coachT);
+      check('空赛事总览不报错且标记未配置', sum0.code === 0 && sum0.data.items[0].ok === false, sum0.data && sum0.data.items[0]);
+      check('已填过的字段禁删（40211）', Number((await req('DELETE', `/contest-form-fields/${ff.data.created[0]}`, {}, coachT)).code) === 40211);
+      check('force=1 可删并保留历史数据', (await req('DELETE', `/contest-form-fields/${ff.data.created[0]}`, { force: 1 }, coachT)).code === 0);
+      check('删除后导出列少一项', ((await req('GET', `/contests/${nid}/export-columns`, undefined, coachT)).data.custom.length) === 4);
+
+      /* ---- 与种子数据的联动（演示库必须能演示本批功能） ---- */
+      const demo = await req('GET', '/contests?contestType=lanqiao&size=20', undefined, coachT);
+      const lq = (demo.data.list || []).find((c) => /蓝桥杯/.test(c.name));
+      const lqd = await req('GET', `/contests/${lq.id}`, undefined, coachT);
+      check('演示蓝桥杯已配置化（组别+候补+差旅审批）', lqd.data.divisionOptions.length === 3 && Number(lqd.data.allow_waitlist) === 1 && Number(lqd.data.need_trip_approve) === 1, lqd.data && lqd.data.divisionOptions);
+      check('演示蓝桥杯覆盖 通过/候补/待审/撤回 四态', ['approved', 'waitlist', 'pending', 'withdrawn'].every((s) => lqd.data.statusStats.some((x) => x.status === s && x.count > 0)), lqd.data.statusStats);
+      const lqHis = await req('GET', `/contest-registrations/${lqd.data.registrations[0].id}/history`, undefined, coachT);
+      check('演示报名同样有状态留痕', lqHis.code === 0 && lqHis.data.total >= 1, lqHis.data);
+      const ttd = await req('GET', '/contests?contestType=other&size=30', undefined, coachT);
+      const tt = (ttd.data.list || []).find((c) => /天梯赛/.test(c.name));
+      const tts = await req('GET', `/contests/${tt.id}/team-scores`, undefined, coachT);
+      check('天梯赛种子数据有团体分与全国名次', tts.code === 0 && tts.data.total >= 2 && tts.data.list.some((x) => x.rank_national), tts.data && tts.data.total);
+      const ttdv = await req('GET', `/contests/${tt.id}/divisions`, undefined, coachT);
+      check('天梯赛组别分布与配置一致', ttdv.data.configured.length === 3 && ttdv.data.list.length >= 2, ttdv.data && ttdv.data.configured);
+      const demoExp = await req('GET', `/contests/${lq.id}/registrations/export?template=official`, undefined, coachT);
+      check('演示蓝桥杯可直接导出主办方口径名单', demoExp.__status === 200 && /身份证号/.test(demoExp.raw || ''), (demoExp.raw || '').slice(0, 100));
+      const demoTrip = await req('GET', `/contests/${lq.id}/trips`, undefined, coachT);
+      check('演示蓝桥杯有已批准与待审批行程', demoTrip.data.list.length === 2 && demoTrip.data.list.some((x) => x.approve_status === 'approved'), demoTrip.data && demoTrip.data.list.map((x) => x.approve_status));
     }
   } catch (e) {
     fail += 1; failures.push('EXCEPTION: ' + e.message + '\n' + (e.stack || '').split('\n')[1]);

@@ -1,7 +1,7 @@
 -- =============================================================================
 -- ICPC 协会管理系统 · MySQL 8.0 同构 DDL（由 SQLite 运行库自动镜像生成）
 -- 生成脚本：backend/test/mysql-ddl.js      源结构：backend/src/migrations/001_init.sql
--- 表 89 张 / 索引 46 条 / 域 12 个
+-- 表 95 张 / 索引 55 条 / 域 12 个
 --
 -- 与运行库（node:sqlite）的对应关系与差异：
 --   1) 表名、列名、默认值、索引名完全一致；仅做类型收敛：
@@ -377,7 +377,7 @@ CREATE TABLE IF NOT EXISTS `camp_summary` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='集训域｜营期 / 报名 / 课表 / 阶段测评 / 结营小结';
 
 -- ┌────────────────────────────────────────────────────────────
--- │ 赛事域（ct_*）：赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账　18 张表
+-- │ 赛事域（ct_*）：赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账　23 张表
 -- └────────────────────────────────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS `ct_award_rule` (
@@ -481,6 +481,30 @@ CREATE TABLE IF NOT EXISTS `ct_contest` (
   `freeze_at` DATETIME,
   `public_rank` INT DEFAULT 1,
   `template_id` BIGINT,
+  `reg_mode` VARCHAR(255) DEFAULT 'both',
+  `division_config` VARCHAR(255),
+  `official_url` VARCHAR(255),
+  `need_trip_approve` INT DEFAULT 0,
+  `remind_days` VARCHAR(255),
+  `min_members` INT DEFAULT 0,
+  `max_members` INT DEFAULT 0,
+  `allow_waitlist` INT DEFAULT 1,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_doc` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT NOT NULL,
+  `registration_id` BIGINT,
+  `member_id` BIGINT,
+  `doc_type` VARCHAR(64) NOT NULL DEFAULT 'other',
+  `verified_by` VARCHAR(255),
+  `verified_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
 
@@ -499,6 +523,18 @@ CREATE TABLE IF NOT EXISTS `ct_fee_record` (
   `reviewed_at` DATETIME,
   `finance_voucher` VARCHAR(255),
   `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_form_field` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT NOT NULL,
+  `key` VARCHAR(255) NOT NULL,
   `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
   `created_at` DATETIME COMMENT '创建时间',
   `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
@@ -636,6 +672,22 @@ CREATE TABLE IF NOT EXISTS `ct_publicity` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
 
+CREATE TABLE IF NOT EXISTS `ct_reg_history` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `registration_id` BIGINT NOT NULL,
+  `contest_id` BIGINT,
+  `from_status` VARCHAR(64),
+  `to_status` VARCHAR(64),
+  `action` VARCHAR(64) NOT NULL,
+  `actor_role` VARCHAR(64),
+  `reason` TEXT,
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
 CREATE TABLE IF NOT EXISTS `ct_registration` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `contest_id` BIGINT NOT NULL,
@@ -656,6 +708,12 @@ CREATE TABLE IF NOT EXISTS `ct_registration` (
   `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
   `updated_at` DATETIME COMMENT '更新时间',
   `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  `division` VARCHAR(255),
+  `form_data` VARCHAR(255),
+  `waitlist_pos` INT,
+  `resubmit_count` INT DEFAULT 0,
+  `paid_at` DATETIME,
+  `withdrawn_at` DATETIME,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
 
@@ -678,6 +736,9 @@ CREATE TABLE IF NOT EXISTS `ct_result` (
   `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
   `award_source` VARCHAR(64),
   `cert_id` BIGINT,
+  `division` VARCHAR(255),
+  `rank_national` INT,
+  `source` VARCHAR(64) DEFAULT 'manual',
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
 
@@ -718,6 +779,21 @@ CREATE TABLE IF NOT EXISTS `ct_similarity` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
 
+CREATE TABLE IF NOT EXISTS `ct_team_score` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT NOT NULL,
+  `division` VARCHAR(255),
+  `individual_sum` DOUBLE DEFAULT 0,
+  `rank_in_school` INT,
+  `note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
 CREATE TABLE IF NOT EXISTS `ct_template` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `name` VARCHAR(128) NOT NULL,
@@ -727,6 +803,27 @@ CREATE TABLE IF NOT EXISTS `ct_template` (
   `used_count` INT DEFAULT 0,
   `is_public` TINYINT DEFAULT 1,
   `note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_trip` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT NOT NULL,
+  `registration_id` BIGINT,
+  `return_date` DATE,
+  `transport` VARCHAR(255),
+  `room_plan` VARCHAR(255),
+  `insurance_no` VARCHAR(255),
+  `emergency_phone` VARCHAR(255),
+  `approved_at` DATETIME,
+  `reject_reason` TEXT,
+  `budget_amount` DECIMAL(10,2) DEFAULT 0,
+  `settle_amount` DECIMAL(10,2) DEFAULT 0,
   `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
   `created_at` DATETIME COMMENT '创建时间',
   `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
@@ -1336,7 +1433,7 @@ CREATE TABLE IF NOT EXISTS `rpt_saved` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='报表域｜报表模板 / 订阅';
 
 -- ┌────────────────────────────────────────────────────────────
--- │ 系统域（sys_*）：账号 / 角色 / 权限 / 字典 / 参数 / 附件 / 操作审计　7 张表
+-- │ 系统域（sys_*）：账号 / 角色 / 权限 / 字典 / 参数 / 附件 / 操作审计　8 张表
 -- └────────────────────────────────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS `sys_attachment` (
@@ -1401,6 +1498,19 @@ CREATE TABLE IF NOT EXISTS `sys_perm` (
   `perm_code` VARCHAR(64) NOT NULL UNIQUE,
   `perm_name` VARCHAR(128),
   `domain` VARCHAR(255),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='系统域｜账号 / 角色 / 权限 / 字典 / 参数 / 附件 / 操作审计';
+
+CREATE TABLE IF NOT EXISTS `sys_remind_log` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `scene` VARCHAR(255) NOT NULL,
+  `node` VARCHAR(64) NOT NULL,
+  `channel` VARCHAR(64) DEFAULT 'inner',
   `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
   `created_at` DATETIME COMMENT '创建时间',
   `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
@@ -1826,7 +1936,7 @@ CREATE TABLE IF NOT EXISTS `trn_task_template` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
 
--- ── 索引（46 条，与 SQLite 同名同列）──
+-- ── 索引（55 条，与 SQLite 同名同列）──
 -- 表达式索引按 MySQL 8.0.13+ 函数键写法输出（表达式外层加括号）
 --
 CREATE INDEX `idx_alert_member` ON `trn_alert` (`member_id`, `status`);
@@ -1843,15 +1953,20 @@ CREATE INDEX `idx_cnotice_camp` ON `camp_notice` (`camp_id`, `published_at`);
 CREATE INDEX `idx_csafe_camp` ON `camp_safety_report` (`camp_id`, `report_type`, `status`);
 CREATE INDEX `idx_ctcc` ON `ct_checkin_code` (`contest_id`, `status`);
 CREATE INDEX `idx_ctcert_c` ON `ct_cert` (`contest_id`, `member_id`);
+CREATE INDEX `idx_ctdoc` ON `ct_doc` (`contest_id`, `doc_type`);
+CREATE INDEX `idx_ctfield` ON `ct_form_field` (`contest_id`, `sort`);
 CREATE INDEX `idx_ctissue` ON `ct_issue` (`contest_id`, `status`);
 CREATE INDEX `idx_ctnotice` ON `ct_notice` (`contest_id`, `published_at`);
 CREATE INDEX `idx_ctobj` ON `ct_objection` (`contest_id`, `status`);
 CREATE INDEX `idx_ctprev` ON `ct_problem_review` (`problem_id`, `round_no`);
 CREATE INDEX `idx_ctprob` ON `ct_problem` (`contest_id`, `status`);
 CREATE INDEX `idx_ctpub` ON `ct_publicity` (`contest_id`, `status`);
+CREATE INDEX `idx_ctreghis` ON `ct_reg_history` (`registration_id`, `id`);
 CREATE INDEX `idx_ctrole_c` ON `ct_role` (`contest_id`, `role`);
 CREATE INDEX `idx_ctsim` ON `ct_similarity` (`contest_id`, `verdict`);
 CREATE INDEX `idx_cttpl` ON `ct_template` (`contest_type`, `is_public`);
+CREATE INDEX `idx_cttrip` ON `ct_trip` (`contest_id`, `depart_date`);
+CREATE INDEX `idx_cttscore` ON `ct_team_score` (`contest_id`, `division`);
 CREATE INDEX `idx_cver_tpl` ON `camp_plan_version` (`is_template`, `camp_id`);
 CREATE INDEX `idx_favorite_member` ON `qb_favorite` (`member_id`, `group_name`);
 CREATE INDEX `idx_member_status` ON `mem_member` (`member_status`, `dept_id`);
@@ -1869,11 +1984,15 @@ CREATE UNIQUE INDEX `uq_ctaward` ON `ct_award_rule` (`contest_id`);
 CREATE UNIQUE INDEX `uq_ctcert_no` ON `ct_cert` (`cert_no`);
 CREATE UNIQUE INDEX `uq_ctcert_vc` ON `ct_cert` (`verify_code`);
 CREATE UNIQUE INDEX `uq_ctcheckin` ON `ct_checkin` (`contest_id`, `member_id`);
+CREATE UNIQUE INDEX `uq_ctdoc` ON `ct_doc` (`contest_id`, `member_id`, `doc_type`, `name`);
+CREATE UNIQUE INDEX `uq_ctfield` ON `ct_form_field` (`contest_id`, `key`);
 CREATE UNIQUE INDEX `uq_ctprob_code` ON `ct_problem` (`contest_id`, `code`);
 CREATE UNIQUE INDEX `uq_ctprop` ON `ct_proposer` (`member_id`);
 CREATE UNIQUE INDEX `uq_ctrole` ON `ct_role` (`contest_id`, `member_id`, `role`, (IFNULL(`duty_date`, '')), (IFNULL(`slot`, '')));
+CREATE UNIQUE INDEX `uq_cttscore` ON `ct_team_score` (`contest_id`, (IFNULL(`team_id`, 0)), (IFNULL(`division`, '')));
 CREATE UNIQUE INDEX `uq_cver` ON `camp_plan_version` (`camp_id`, `version_no`);
 CREATE UNIQUE INDEX `uq_personal_plan` ON `trn_personal_plan` (`member_id`, `week_start`);
 CREATE UNIQUE INDEX `uq_point` ON `trn_point` (`member_id`, `period`);
+CREATE UNIQUE INDEX `uq_remindlog` ON `sys_remind_log` (`scene`, `biz_id`, `member_id`, `node`);
 
 SET FOREIGN_KEY_CHECKS = 1;

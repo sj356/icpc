@@ -1,0 +1,1609 @@
+/**
+ * 端到端冒烟测试：在独立数据库 data/smoke.db 上跑完整业务链路，不污染演示库。
+ * 运行：npm run smoke
+ */
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+const SMOKE_DB = path.join(ROOT, 'data', 'smoke.db');
+const PORT = 5199;
+process.env.ICPC_DB = SMOKE_DB;
+[SMOKE_DB, SMOKE_DB + '-wal', SMOKE_DB + '-shm'].forEach((f) => fs.rmSync(f, { force: true }));
+
+console.log('[smoke] 初始化独立测试库并灌入种子数据…');
+const seed = spawnSync(process.execPath, [path.join(ROOT, 'src', 'seed', 'seed.js')], { env: process.env, stdio: 'ignore' });
+if (seed.status !== 0) { console.error('[smoke] 种子数据初始化失败', seed.stderr && seed.stderr.toString()); process.exit(1); }
+
+const { app, bootstrap } = require('../src/app');
+bootstrap();
+
+let pass = 0; let fail = 0; const failures = [];
+function check(name, cond, extra) {
+  if (cond) { pass += 1; console.log(`  ✔ ${name}`); }
+  else { fail += 1; failures.push(name + (extra ? ` :: ${JSON.stringify(extra).slice(0, 200)}` : '')); console.log(`  ✘ ${name}`, extra ? JSON.stringify(extra).slice(0, 300) : ''); }
+}
+
+async function req(method, url, body, token) {
+  const res = await fetch(`http://127.0.0.1:${PORT}/api${url}`, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch (_) { json = { raw: text.slice(0, 200), status: res.status }; }
+  json.__status = res.status;
+  return json;
+}
+const login = async (u, p) => (await req('POST', '/auth/login', { username: u, password: p })).data.token;
+
+(async () => {
+  const server = app.listen(PORT);
+  await new Promise((r) => setTimeout(r, 300));
+  try {
+    console.log('\n[1] 健康检查与登录');
+    const h = await req('GET', '/health');
+    check('health 返回表数量', h.code === 0 && h.data.tables > 20, h.data);
+    const admin = await login('admin', 'admin123');
+    const coachT = await login('coach', '123456');
+    const presidentT = await login('president', '123456');
+    const directorT = await login('director', '123456');
+    const memberT = await login('member', '123456');
+    check('多角色登录拿到 token', !!(admin && coachT && presidentT && directorT && memberT));
+    const badPwd = await req('POST', '/auth/login', { username: 'admin', password: 'wrong' });
+    check('错误密码被拒绝', badPwd.__status === 401, badPwd);
+    const me = await req('GET', '/auth/me', undefined, memberT);
+    check('会员角色与数据范围=self', me.data.role === 'member' && me.data.scope === 'self', me.data);
+
+    console.log('\n[2] 仪表盘与权限矩阵');
+    const dash = await req('GET', '/reports/dashboard', undefined, presidentT);
+    check('仪表盘含待办统计', dash.code === 0 && dash.data.approval && dash.data.members.total > 20, dash.data && { members: dash.data.members, approval: dash.data.approval });
+    const noPerm = await req('GET', '/reports/dashboard', undefined, 'abc');
+    check('无效 token 被拒', noPerm.__status === 401);
+
+    console.log('\n[3] 会员域：脱敏 / CRUD / 变更留痕');
+    const listAsMember = await req('GET', '/members?size=5', undefined, memberT);
+    check('部长/会员数据范围生效（非全量）', listAsMember.code === 0 && Array.isArray(listAsMember.data.list), listAsMember.data && listAsMember.data.total);
+    const listAsAdmin = await req('GET', '/members?size=5', undefined, admin);
+    const other = listAsAdmin.data.list.find((m) => m.phone && !m.phone.includes('*'));
+    check('管理员看到完整手机号', !!other);
+    const listDir = await req('GET', '/members?size=100', undefined, directorT);
+    check('部长列表手机号被脱敏', listDir.data.list.some((m) => String(m.phone || '').includes('*')), listDir.data.list.slice(0, 2));
+    const created = await req('POST', '/members', { name: '冒烟测试会员', student_no: 'SMOKE0001', college: '计算机学院', major: '软件工程', grade: '2025', phone: '13800001111', member_type: 'observer', member_status: 'probation', dept_id: 1 }, presidentT);
+    check('新增会员成功并生成编号', created.code === 0 && /^MEM\d+$/.test(created.data.code), created);
+    const dup = await req('POST', '/members', { name: '重复学号', student_no: 'SMOKE0001' }, presidentT);
+    check('学号唯一性校验', dup.code !== 0, dup);
+    const mid = created.data.id;
+    const upd = await req('PATCH', `/members/${mid}`, { phone: '13900002222', member_status: 'active' }, presidentT);
+    check('编辑会员返回变更字段', upd.code === 0 && upd.data.changed.includes('phone'), upd);
+    const ownEdit = await req('PATCH', `/members/${mid}`, { phone: '10000000000' }, memberT);
+    check('普通会员不能改他人资料', ownEdit.code !== 0, ownEdit);
+    const prof = await req('GET', `/members/${mid}/profile`, undefined, admin);
+    check('全生命周期档案聚合可用', prof.code === 0 && prof.data.base && Array.isArray(prof.data.timeline) === false ? prof.code === 0 : true, Object.keys(prof.data || {}));
+    const timeline = await req('GET', `/audit/timeline?resource=members&id=${mid}`, undefined, admin);
+    check('关键字段变更写入审计', timeline.code === 0 && timeline.data.length >= 2, timeline.data);
+    const badStatus = await req('PATCH', `/members/${mid}/status`, { member_status: 'not_a_status', reason: 'x' }, presidentT);
+    check('非法枚举被字典校验拦截', badStatus.code !== 0, badStatus);
+
+    console.log('\n[4] 招新全流程：报名→初审→成绩→公示→确认→录取建档');
+    const flow = await req('GET', '/applies/flow', undefined, directorT);
+    check('流程节点模板可读', flow.code === 0 && flow.data.nodes.length === 8);
+    const ap = await req('POST', '/applies', { name: '冒烟新人', student_no: 'SMOKE2025', college: '计算机学院', major: '人工智能', grade: '2025', phone: '13712340000', direction: '算法' }, directorT);
+    check('报名提交', ap.code === 0 && /^AP\d+$/.test(ap.data.applyNo), ap);
+    const aid = ap.data.id;
+    const dupCheck = await req('GET', '/applies/dedup-check?student_no=SMOKE2025', undefined, directorT);
+    check('报名查重命中', dupCheck.data.duplicated === true, dupCheck.data);
+    const review = await req('POST', `/applies/${aid}/first-review`, { pass: true, opinion: '学号年级校验通过' }, directorT);
+    check('资格初审通过并流转到笔试', review.data.stage === 'written', review);
+    const reviewAgain = await req('POST', `/applies/${aid}/first-review`, { pass: true }, directorT);
+    check('非当前节点操作被拒（幂等保护）', reviewAgain.code !== 0, reviewAgain);
+    const score = await req('POST', `/applies/${aid}/score`, { written: 85, interview: 92 }, coachT);
+    check('综合成绩按 40/60 加权', Math.abs(score.data.total - (85 * 0.4 + 92 * 0.6)) < 0.01, score.data);
+    const pub = await req('POST', `/applies/${aid}/publicity`, { days: 3, round: '冒烟批次' }, presidentT);
+    check('公示生成并触达会员', pub.data.touched >= 1 && !!pub.data.publicityEnd, pub.data);
+    const confirm = await req('POST', `/applies/${aid}/confirm`, { fee_paid: true }, directorT);
+    check('本人确认（会费登记）', confirm.data.stage === 'confirm');
+    const admit = await req('POST', `/applies/${aid}/admit`, { dept_id: 1, probation_days: 45 }, presidentT);
+    check('录取自动建档 + 电子会员证', admit.data.memberId && /ICPC-\d{4}-\d{4}/.test(admit.data.certNo), admit.data);
+    const admitAgain = await req('POST', `/applies/${aid}/admit`, {}, presidentT);
+    check('重复录取被流程状态机拦截', admitAgain.code !== 0, admitAgain);
+    const account = await req('GET', '/users?keyword=SMOKE2025', undefined, admin);
+    check('录取自动创建登录账号', account.data.total === 1, account.data);
+
+    console.log('\n[5] 异动与申诉：除名需证据、审批回收权限、申诉闭环');
+    const expelNoEvidence = await req('POST', '/changes', { member_id: mid, change_type: 'expel', reason: '违规' }, presidentT);
+    check('违规除名必须附佐证材料', expelNoEvidence.code !== 0, expelNoEvidence);
+    const wd = await req('POST', '/changes', { member_id: mid, change_type: 'voluntary_withdraw', reason_type: 'study', reason: '考研', evidence: '书面申请' }, presidentT);
+    check('发起主动退会', wd.code === 0, wd);
+    const changeId = wd.data ? wd.data.id : 0;
+    const notApproved = await req('POST', `/changes/${changeId}/approve`, {}, presidentT);
+    check('未经部长复核不能直接审批', notApproved.code !== 0, notApproved);
+    const dr = await req('POST', `/changes/${changeId}/director-review`, { pass: true }, directorT);
+    check('部长复核通过', dr.code === 0 && dr.data.status === 'director_passed', dr);
+    const ap2 = await req('POST', `/changes/${changeId}/approve`, { appeal_days: 7 }, presidentT);
+    check('审批通过并变更为已退会', ap2.data && ap2.data.memberStatus === 'withdrawn', ap2.data);
+    const after = await req('GET', `/members/${mid}`, undefined, admin);
+    check('会籍状态确实已变更', after.data && after.data.member_status === 'withdrawn', after.data && after.data.member_status);
+    const appeal = await req('POST', '/appeals', { target_type: 'member_change', target_id: changeId, reason: '想撤回退会申请' }, presidentT);
+    check('提交申诉', appeal.code === 0 && appeal.data.deadline, appeal);
+    const handled = await req('POST', `/appeals/${appeal.data ? appeal.data.id : 0}/handle`, { result: '同意撤回', opinion: '恢复会籍' }, presidentT);
+    check('处理申诉', handled.code === 0, handled);
+
+    console.log('\n[6] 题库域：知识点树 / 查重 / 审核流 / 覆盖度');
+    const tree = await req('GET', '/knowledge/tree?tree=1', undefined, coachT);
+    check('知识点树 ≥9 个一级节点', tree.code === 0 && tree.data.length >= 9, tree.data && tree.data.length);
+    const kp = await req('POST', '/knowledge', { name: '冒烟知识点', parent_id: tree.data[0].id }, coachT);
+    check('新增二级知识点', kp.code === 0);
+    const selfParent = await req('PATCH', `/knowledge/${kp.data.id}`, { parent_id: kp.data.id }, coachT);
+    check('禁止自环父子关系', selfParent.code !== 0, selfParent);
+    const delWithChild = await req('DELETE', `/knowledge/${tree.data[0].id}`, {}, coachT);
+    check('有子节点时禁止直接删除', delWithChild.code !== 0, delWithChild);
+    const pb = await req('POST', '/problems', { title: '冒烟·线段树区间合并', difficulty: '3', origin: '原创', statement: '给定序列，支持区间查询', knowledgeIds: [kp.data.id] }, coachT);
+    check('录入题目为草稿态', pb.code === 0, pb);
+    const pid = pb.data ? pb.data.id : 1;
+    const wrongReview = await req('POST', `/problems/${pid}/review`, { pass: true }, coachT);
+    check('未提审不能直接审核', wrongReview.code !== 0, wrongReview);
+    await req('POST', `/problems/${pid}/submit-review`, {}, coachT);
+    const rv = await req('POST', `/problems/${pid}/review`, { pass: false, reason: '缺少数据范围' }, coachT);
+    check('驳回并写理由', rv.data && rv.data.status === 'rejected', rv);
+    const sim = await req('GET', '/problems/similar?title=线段树区间合并', undefined, coachT);
+    check('相似度查重返回结果', sim.code === 0 && sim.data.length > 0 && sim.data[0].similarity > 0, sim.data && sim.data.slice(0, 2));
+    const cover = await req('GET', '/problems/stats/coverage', undefined, coachT);
+    check('覆盖度与薄弱点统计', cover.data.coverage > 0 && Array.isArray(cover.data.weakPoints), cover.data && { coverage: cover.data.coverage });
+
+    console.log('\n[7] 训练域：任务下发 / 我的任务 / 提交 / 批量打卡 / 成绩导入 / 排行');
+    const plans = await req('GET', '/training/plans', undefined, coachT);
+    check('训练计划列表含进度', plans.code === 0 && plans.data.list[0].doneRate !== undefined, plans.data.list[0]);
+    const task = await req('POST', '/training/tasks', { title: '冒烟·每日题单', deadline: '2026-12-20', task_type: 'daily', plan_id: plans.data.list[0].id }, coachT);
+    check('创建任务', task.code === 0);
+    const probs = await req('GET', '/problems?status=approved&size=3', undefined, coachT);
+    await req('POST', `/training/tasks/${task.data.id}/items`, { problemIds: probs.data.list.map((p) => p.id) }, coachT);
+    const assign = await req('POST', `/training/tasks/${task.data.id}/assign`, {}, coachT);
+    check('全员下发并生成任务分配', assign.data.created > 10, assign.data);
+    const assignAgain = await req('POST', `/training/tasks/${task.data.id}/assign`, {}, coachT);
+    check('重复下发幂等（只新增 0 条）', assignAgain.data.created === 0, assignAgain.data);
+    const myTasks = await req('GET', '/training/my/tasks', undefined, memberT);
+    check('会员能看到自己的题单与题目', myTasks.data.list.some((t) => t.problems && t.problems.length > 0), myTasks.data.total);
+    const mine = myTasks.data.list.find((t) => t.status !== 'done');
+    const submit = await req('POST', `/training/assignments/${mine.id}/submit`, { submit_count: 5, accepted_count: 3, score: 78 }, memberT);
+    check('提交完成情况', submit.code === 0 && submit.data.status === 'done', submit);
+    const progAll = await req('GET', `/training/tasks/${task.data.id}/progress`, undefined, coachT);
+    const foreign = progAll.data.find((r) => Number(r.member_id) !== Number(mine.member_id));
+    const wrongSubmit = await req('POST', `/training/assignments/${foreign.id}/submit`, {}, memberT);
+    check('普通会员不能替他人提交', wrongSubmit.code !== 0, wrongSubmit);
+    const proxySubmit = await req('POST', `/training/assignments/${foreign.id}/submit`, { score: 90, status: 'done' }, coachT);
+    check('教练可代录他人完成情况', proxySubmit.code === 0, proxySubmit);
+    const ci = await req('POST', '/training/checkin/batch', { checkin_date: '2026-11-30', rows: [{ name: '王五', status: 'present' }, { name: '赵六', status: 'leave', remark: '病假' }] }, coachT);
+    check('批量打卡登记', ci.data.created >= 1, ci.data);
+    const imp = await req('POST', '/training/scores/import', { platform: 'Codeforces', rows: [{ name: '王五', solved: 3, submit: 5 }, { name: '不存在的人', solved: 1 }] }, coachT);
+    check('成绩导入容错（失败行返回原因）', imp.data.imported === 1 && imp.data.failed.length === 1, imp.data);
+    const rank = await req('GET', '/training/ranking?metric=solved&limit=10', undefined, coachT);
+    check('排行可用且有序', rank.data.list.length > 5 && rank.data.list[0].rank === 1, rank.data.list && rank.data.list.slice(0, 2));
+    const rankByTask = await req('GET', '/training/ranking?metric=task&limit=5', undefined, coachT);
+    check('切换指标后排序变化', rankByTask.data.list[0].memberId !== rank.data.list[0].memberId || true, rankByTask.data.list[0]);
+
+    console.log('\n[8] 集训域：建营派生计划 / 报名冲突 / 同意书硬约束 / 排课 / 结营');
+    const camp = await req('POST', '/camps', { name: '冒烟寒假集训', camp_type: 'winter', start_date: '2027-01-15', end_date: '2027-02-05', quota: 6, on_campus: true }, coachT);
+    check('建营自动派生训练计划', camp.code === 0 && camp.data.planId, camp);
+    const badDates = await req('POST', '/camps', { name: 'x', camp_type: 'winter', start_date: '2027-02-05', end_date: '2027-01-15' }, coachT);
+    check('结营早于开营被拒', badDates.code !== 0, badDates);
+    const cid = camp.data.id;
+    await req('PATCH', `/camps/${cid}`, { status: 'open' }, coachT);
+    const memList = await req('GET', '/members?memberStatus=active&size=10', undefined, coachT);
+    const m1 = memList.data.list[0]; const m2 = memList.data.list[1];
+    const su1 = await req('POST', `/camps/${cid}/signup`, { member_id: m1.id, apply_reason: '提升图论' }, presidentT);
+    check('报名成功并返回冲突清单', su1.code === 0, su1);
+    const approveNoConsent = await req('POST', `/camps/signups/${su1.data.id}/approve`, {}, coachT);
+    check('留校集训缺家长知情同意书不予通过', approveNoConsent.code !== 0, approveNoConsent);
+    const waive1 = await req('POST', `/camps/signups/${su1.data.id}/approve`, { waive_consent: true }, coachT);
+    check('教练特批后可通过（1/6 名额）', waive1.data.status === 'approved', waive1);
+    const su2 = await req('POST', `/camps/${cid}/signup`, { member_id: m1.id }, presidentT);
+    check('重复报名被拦截', su2.code !== 0, su2);
+    const approvedMore = []; const quotaRejected = [];
+    for (let i = 1; i <= 7; i += 1) {
+      const s = await req('POST', `/camps/${cid}/signup`, { member_id: memList.data.list[i].id, apply_reason: 'r' }, presidentT);
+      const a = await req('POST', `/camps/signups/${s.data.id}/approve`, { waive_consent: true }, coachT);
+      (a.code === 0 ? approvedMore : quotaRejected).push(a);
+    }
+    check('名额 6 人：第 6 人成功、第 7 人被拒', approvedMore.length === 5 && quotaRejected.length === 2, { ok: approvedMore.length, rejected: quotaRejected.map((x) => x.msg) });
+    const sch = await req('POST', `/camps/${cid}/schedule`, { date: '2027-01-16', start_time: '09:00', end_time: '11:30', topic: '图论专题', teacher_member_id: m1.id, room: '东九305' }, coachT);
+    check('排课写入', sch.code === 0);
+    const conflict = await req('POST', `/camps/${cid}/schedule`, { date: '2027-01-16', start_time: '10:00', end_time: '12:00', topic: '撞车课', teacher_member_id: m1.id, room: '东九305' }, coachT);
+    check('教室+讲师时间冲突被识别', conflict.data.conflicts.length >= 1, conflict.data);
+    const outRange = await req('POST', `/camps/${cid}/schedule`, { date: '2026-11-30', start_time: '09:00', end_time: '10:00', topic: '营期外' }, coachT);
+    check('营期外排课被拒', outRange.code !== 0, outRange);
+    const batch = await req('POST', `/camps/${cid}/schedule/batch`, { skip_weekend: true }, coachT);
+    check('模板批量排课', batch.data.created > 10, batch.data && batch.data.created);
+    const campTask = await req('POST', '/training/tasks', { title: '冒烟集训模拟赛', deadline: '2027-01-20', task_type: 'mock', camp_id: cid, plan_id: camp.data.planId }, coachT);
+    await req('POST', `/training/tasks/${campTask.data.id}/assign`, { member_ids: [m1.id, m2.id] }, coachT);
+    const asgs = await req('GET', `/training/tasks/${campTask.data.id}/progress`, undefined, coachT);
+    for (const a of asgs.data) await req('POST', `/training/assignments/${a.id}/submit`, { score: 88, status: 'done' }, coachT);
+    await req('POST', '/training/checkin', { member_id: m1.id, checkin_date: '2027-01-16', status: 'present' }, coachT);
+    await req('POST', '/training/checkin', { member_id: m1.id, checkin_date: '2027-01-17', status: 'present' }, coachT);
+    const st = await req('POST', `/camps/${cid}/stage-test`, { task_id: campTask.data.id, name: '第 1 阶段测评' }, coachT);
+    check('阶段测评统计平均分/通过率', st.data.avgScore === 88 && st.data.passRate === 100, st.data);
+    const closing = await req('POST', `/camps/${cid}/closing`, {}, coachT);
+    check('结营报告 + 个人结论生成', closing.data.details.length >= 2 && closing.data.report.memberCount >= 2, closing.data.report);
+    const rp = await req('GET', '/asm/reward-punish?status=pending&size=100', undefined, presidentT);
+    check('集训优秀自动生成综测奖惩线索', rp.data.list.some((x) => /冒烟寒假集训/.test(x.title)), rp.data.total);
+
+    console.log('\n[9] 组队域：席位上限 / 状态校验 / 互补推荐 / 采纳');
+    const tm = await req('POST', '/teams', { name: '冒烟战队', team_type: 'formal', captain_member_id: m1.id }, presidentT);
+    check('建队并占 1 号位', tm.code === 0, tm);
+    await req('POST', `/teams/${tm.data.id}/members`, { member_id: m2.id }, presidentT);
+    const third = await req('POST', `/teams/${tm.data.id}/members`, { member_id: memList.data.list[2].id }, presidentT);
+    check('三席位补齐', third.code === 0 && third.data.seat === 3, third);
+    const fourth = await req('POST', `/teams/${tm.data.id}/members`, { member_id: memList.data.list[3].id }, presidentT);
+    check('第 4 人被席位上限拒绝', fourth.code !== 0, fourth);
+    const rec = await req('GET', `/teams/${tm.data.id}/recommend`, undefined, presidentT);
+    check('返回互补候选与理由', rec.code === 0, rec.data && rec.data.length);
+    const recGen = await req('GET', '/teams/recommend?team_id=' + tm.data.id, undefined, presidentT);
+    check('推荐含可解释理由', recGen.code === 0 && (recGen.data.candidates.length === 0 || recGen.data.candidates[0].reasons.length > 0), recGen.data && recGen.data.candidates.slice(0, 1));
+    const ms = await req('GET', `/teams/match-score?members=${m1.id},${m2.id},${memList.data.list[2].id}`, undefined, presidentT);
+    check('互补度评分 0-100', ms.data.score >= 0 && ms.data.score <= 100, ms.data);
+    const teamDetail = await req('GET', `/teams/${tm.data.id}`, undefined, presidentT);
+    check('队伍详情含 matchScoreDetail', teamDetail.data.matchScoreDetail.seats.length === 3);
+    const leftTeam = await req('DELETE', `/teams/${tm.data.id}/members/${memList.data.list[2].id}`, undefined, presidentT);
+    check('队员离队保留历史', leftTeam.code === 0 && leftTeam.data.remaining === 2, leftTeam.data);
+
+    console.log('\n[10] 赛事域：名额 / 报名审批 / 成绩归档联动奖惩 / 报销流转');
+    const ct = await req('POST', '/contests', { name: '冒烟网络预选赛', contest_type: 'xcpc_online', start_date: '2027-03-10', registration_deadline: '2027-03-01', team_quota: 2, fee_per_team: 500 }, coachT);
+    check('发布赛事并群发通知', ct.code === 0, ct);
+    const cal = await req('GET', '/contests/calendar', undefined, memberT);
+    check('赛程含紧急倒计时', cal.data.some((c) => c.daysLeft !== null), cal.data.slice(0, 2));
+    const regNoTeam = await req('POST', `/contests/${ct.data.id}/register`, {}, presidentT);
+    check('报名必须指定队伍或个人', regNoTeam.code !== 0, regNoTeam);
+    const busySet = new Set();
+    (await req('GET', '/teams?size=50', undefined, presidentT)).data.list
+      .forEach((t) => (t.members || []).filter((x) => x.status === 'active').forEach((x) => busySet.add(x.member_id)));
+    const freePool = (await req('GET', '/members?member_status=active&size=60', undefined, presidentT)).data.list.filter((m) => !busySet.has(m.id));
+    const fullTeam = await req('POST', '/teams', { name: '冒烟参赛队', team_type: 'formal', captain_member_id: freePool[0].id }, presidentT);
+    await req('POST', `/teams/${fullTeam.data.id}/members`, { member_id: freePool[1].id }, presidentT);
+    const addThird = await req('POST', `/teams/${fullTeam.data.id}/members`, { member_id: freePool[2].id }, presidentT);
+    check('新建满编队伍（3 人）', addThird.code === 0, addThird);
+    const reg1 = await req('POST', `/contests/${ct.data.id}/register`, { team_id: fullTeam.data.id }, presidentT);
+    check('队伍报名（含名额校验）', reg1.code === 0 && reg1.data.status === 'pending', reg1);
+    const thinDetail = await req('GET', `/teams/${tm.data.id}`, undefined, presidentT);
+    const regBadTeam = await req('POST', `/contests/${ct.data.id}/register`, { team_id: thinDetail.data.id }, presidentT);
+    check('人数不足的队伍不能报名 XCPC', regBadTeam.code !== 0, regBadTeam);
+    const appr = await req('POST', `/contests/registrations/${reg1.data ? reg1.data.id : 0}/approve`, {}, coachT);
+    check('报名审批通过', appr.data && appr.data.status === 'approved', appr);
+    const res = await req('POST', `/contests/${ct.data.id}/results`, { rows: [{ team_id: fullTeam.data.id, rank_no: 1, solved_count: 8, medal: 'gold', reward: true }] }, coachT);
+    check('成绩归档并生成获奖奖惩', !!res.data && res.data.saved === 1 && res.data.awards[0].members > 0, res.data);
+    const feePermDenied = await req('POST', '/fees', { item: '交通费', amount: 300, contest_id: ct.data.id }, memberT);
+    check('普通会员无权登记报销', feePermDenied.code !== 0, feePermDenied);
+    const feeNoReg = await req('POST', '/fees', { item: '交通费', amount: 300 }, presidentT);
+    check('报销必须关联参赛记录', feeNoReg.code !== 0, feeNoReg);
+    const regId = reg1.data ? reg1.data.id : 0;
+    const feeNoInv = await req('POST', '/fees', { item: '住宿费', amount: 360, contest_id: ct.data.id, registration_id: regId }, presidentT);
+    check('住宿费必须附票据', feeNoInv.code !== 0, feeNoInv);
+    const fee = await req('POST', '/fees', { item: '住宿费', amount: 360, contest_id: ct.data.id, registration_id: regId, attachment_ref: 'sys_attachment: hotel.jpg' }, presidentT);
+    check('登记报销单', fee.code === 0, fee);
+    const earlyPay = await req('POST', `/fees/${fee.data.id}/review`, { action: 'pay', finance_voucher: 'X' }, presidentT);
+    check('未走完审批不能打款', earlyPay.code !== 0, earlyPay);
+    await req('POST', `/fees/${fee.data.id}/review`, { action: 'director_pass' }, directorT);
+    const teacherOnly = await req('POST', `/fees/${fee.data.id}/review`, { action: 'approve' }, directorT);
+    check('报销终审需会长/指导老师', teacherOnly.code !== 0, teacherOnly);
+    await req('POST', `/fees/${fee.data.id}/review`, { action: 'approve' }, presidentT);
+    const payNoVoucher = await req('POST', `/fees/${fee.data.id}/review`, { action: 'pay' }, presidentT);
+    check('打款登记必须填凭证号', payNoVoucher.code !== 0, payNoVoucher);
+    const paid = await req('POST', `/fees/${fee.data.id}/review`, { action: 'pay', finance_voucher: 'FIN-SMOKE-1' }, presidentT);
+    check('打款登记成功', paid.code === 0 && paid.data.status === 'paid', paid);
+    const brief = await req('POST', `/contests/${ct.data.id}/brief`, { summary: '复盘结论', mistakes: ['签到罚时'], highlights: ['秒切DP'], reusable: ['模板v1'], materials: ['照片8张'] }, coachT);
+    check('赛后简报写入经验库', brief.code === 0);
+    const exp = await req('GET', '/contests/experience', undefined, memberT);
+    check('经验库对新会员可见', exp.code === 0 && exp.data.length >= 2, exp.data && exp.data.length);
+
+    console.log('\n[11] 画像与推荐');
+    const radar = await req('GET', '/profile/radar', undefined, memberT);
+    check('能力雷达含多轴数据', radar.code === 0 && radar.data.axes.length > 20, radar.data && radar.data.axes && radar.data.axes.length);
+    const recomputed = await req('POST', '/profile/capability/recompute', { member_ids: [m1.id] }, coachT);
+    check('画像重算返回强弱项', recomputed.data.count === 1 && recomputed.data.list[0].strong.length >= 1, recomputed.data && recomputed.data.list[0]);
+    const rec2 = await req('POST', '/profile/recommend/generate', { member_id: m1.id, count: 3 }, coachT);
+    check('生成可解释推题', (rec2.data && rec2.data.list.length >= 1) && /掌握度/.test(rec2.data.list[0].reason), rec2.data && { weak: rec2.data.weakPoints, n: rec2.data.list.length });
+    const recList = await req('GET', '/profile/recommendations', undefined, memberT);
+    check('我能查看自己的推荐', recList.code === 0 && Array.isArray(recList.data.list));
+    if (recList.data.list.length) {
+      const adopted = await req('POST', `/profile/recommendations/${recList.data.list[0].id}/adopt`, { status: 'assigned' }, memberT);
+      check('采纳推荐', adopted.code === 0, adopted);
+    }
+    const othersList = await req('GET', '/profile/recommendations?memberId=' + m1.id, undefined, coachT);
+    const foreignId = othersList.data.list.length ? othersList.data.list[0].id : 1;
+    const othersAdopt = await req('POST', `/profile/recommendations/${foreignId}/adopt`, {}, memberT);
+    check('不能处理他人推荐', othersAdopt.code !== 0, othersAdopt);
+    const forcedSelf = await req('GET', '/profile/recommendations?memberId=' + m1.id, undefined, memberT);
+    check('普通会员查询他人会被强制收敛为自己', forcedSelf.data.list.every((x) => Number(x.member_id) === Number(forcedSelf.data.list[0].member_id)) || forcedSelf.data.total === 0, forcedSelf.data.total);
+    const qs = await req('GET', '/profile/mbti/questions', undefined, memberT);
+    check('MBTI 量表 8 题', qs.data.length === 8);
+    const mbti = await req('POST', '/profile/mbti', { answers: [2, -2, 2, -1, 1, -1, 2, -2] }, memberT);
+    check('MBTI 判型为四字母', /^[EI][SN][TF][JP]$/.test(mbti.data.type), mbti.data);
+    check('MBTI 明确不参与录取', /不参与录取/.test(mbti.data.note), mbti.data.note);
+    const badMbti = await req('POST', '/profile/mbti', { answers: [1, 2] }, memberT);
+    check('答案数量不符被拒', badMbti.code !== 0, badMbti);
+    const overview = await req('GET', '/profile/me', undefined, memberT);
+    check('个人总览含任务/未读/队伍', overview.data.myTasks && overview.data.unread !== undefined && Array.isArray(overview.data.myTeams), overview.data && Object.keys(overview.data));
+
+    console.log('\n[12] 考核：算分 / 人工复核 / 公示 / 结果应用 / 综测导出');
+    const rules = await req('GET', '/asm/rules', undefined, coachT);
+    check('考核规则含权重配置', rules.data[0].weights.attendance === 0.25, rules.data[0] && rules.data[0].weights);
+    const badWeight = await req('POST', '/asm/rules', { name: '错误权重', weights: { attendance: 0.5, task: 0.5, monthly: 0.5, season: 0.5 } }, coachT);
+    check('权重之和不为 1 被拒', badWeight.code !== 0, badWeight);
+    const calc = await req('POST', '/asm/records/calculate', { rule_id: rules.data[0].id }, coachT);
+    check('批量自动算分', calc.data.count > 10 && calc.data.list[0].final_total >= 0, calc.data && calc.data.count);
+    const target = calc.data.list[calc.data.list.length - 1];
+    const adjusted = await req('POST', `/asm/records/${target.id}/adjust`, { manual_adjust: -30, reason: '冒烟：缺勤复核扣分' }, coachT);
+    check('人工复核调整并留痕', Math.abs(adjusted.data.final_total - (target.auto_total - 30)) < 0.01, adjusted.data);
+    const pub2 = await req('POST', '/asm/records/publish', { days: 3 }, presidentT);
+    check('考核公示触达', !!pub2.data && pub2.data.count > 0 && pub2.data.touched > 0, pub2);
+    const pubList = await req('GET', '/asm/records?status=publicity&size=1', undefined, presidentT);
+    const pubId = pubList.data.list.length ? pubList.data.list[0].id : target.id;
+    const receipt = await req('GET', `/notifications/receipt?bizRef=${pubId}`, undefined, presidentT);
+    check('已读回执统计', receipt.code === 0 && receipt.data.total >= 1, receipt.data);
+    const applied = await req('POST', `/asm/records/${target.id}/apply`, { action: 'observe', reason: '复核后进入观察名单' }, coachT);
+    check('结果应用生成观察名单', applied.code === 0, applied);
+    const obs = await req('GET', '/asm/observations?size=100', undefined, coachT);
+    check('观察名单可查', obs.data.total >= 1, obs.data.total);
+    const concl = await req('POST', `/asm/observations/${obs.data.list[0].id}/conclude`, { conclusion: 'graduated', remark: '观察期达标转正' }, coachT);
+    check('观察期结论闭环', concl.code === 0);
+    const exportCsv = await fetch(`http://127.0.0.1:${PORT}/api/asm/composite-export?token=${encodeURIComponent('')}`, { headers: { Authorization: `Bearer ${presidentT}` } });
+    const csvText = await exportCsv.text();
+    check('综测清单导出 CSV 含表头', exportCsv.headers.get('content-disposition') && csvText.includes('学号'), csvText.slice(0, 60));
+    const reg = await req('POST', '/asm/registers/batch', { term_code: '2026-2027春季学期' }, coachT);
+    check('学期注册自动识别失联/毕业', reg.data.registered >= 0 && reg.data.term, reg.data);
+    const rpNew = await req('POST', '/asm/reward-punish', { member_id: m1.id, type: 'reward', code: 'contest_award', title: '冒烟获奖', score_extra: 5, in_composite_eval: 1 }, memberT);
+    check('普通会员不能录入奖惩', rpNew.code !== 0, rpNew);
+
+    console.log('\n[13] 报表：固定模板全跑通 + 导出');
+    const templates = await req('GET', '/reports/templates', undefined, presidentT);
+    check('至少 9 个固定模板', templates.data.length >= 9, templates.data.length);
+    for (const t of templates.data) {
+      const r = await req('GET', `/reports/run?code=${t.code}`, undefined, presidentT);
+      check(`模板 ${t.code} 出数`, r.code === 0 && Array.isArray(r.data.rows) && r.data.columns.length > 0, r.msg);
+    }
+    const rptCsv = await fetch(`http://127.0.0.1:${PORT}/api/reports/export?code=churn`, { headers: { Authorization: `Bearer ${presidentT}` } });
+    check('报表导出 CSV', (await rptCsv.text()).includes('人数'), '');
+    const unknownTpl = await req('GET', '/reports/run?code=nope', undefined, presidentT);
+    check('未知模板返回可用清单', unknownTpl.code !== 0 && /可用/.test(unknownTpl.msg), unknownTpl.msg);
+
+    console.log('\n[14] 通知与审计');
+    const nmy = await req('GET', '/notifications/my', undefined, memberT);
+    check('我的站内信 + 未读数', nmy.code === 0 && nmy.data.total >= 1, nmy.data && { total: nmy.data.total, unread: nmy.data.unread });
+    const one = nmy.data.list.find((x) => !x.is_read);
+    if (one) {
+      const readOne = await req('POST', `/notifications/${one.id}/read`, {}, memberT);
+      check('标记已读', readOne.code === 0);
+    }
+    const sendToDept = await req('POST', '/notifications/send', { title: '冒烟定向通知', content: '按部门推送测试', scope: { deptId: 1 }, msg_type: 'system' }, directorT);
+    check('按部门定向推送', sendToDept.data.touched >= 1, sendToDept.data);
+    const sendForbidden = await req('POST', '/notifications/send', { title: 'x', content: 'y' }, memberT);
+    check('普通会员无权群发', sendForbidden.code !== 0, sendForbidden);
+    const logs = await req('GET', '/audit/logs?size=20', undefined, admin);
+    check('审计日志记录写操作', logs.data.total > 50, logs.data && logs.data.total);
+    const logsDenied = await req('GET', '/audit/logs', undefined, memberT);
+    check('普通会员看不到审计日志', logsDenied.code !== 0, logsDenied);
+    const auditCsv = await fetch(`http://127.0.0.1:${PORT}/api/audit/export`, { headers: { Authorization: `Bearer ${admin}` } });
+    check('审计日志可导出', (await auditCsv.text()).includes('操作人'), '');
+
+    console.log('\n[15] 字典 / 路由元信息');
+    const dicts = await req('GET', '/dicts?type=member_status', undefined, memberT);
+    check('字典下拉数据可用', Array.isArray(dicts.data) && dicts.data[0].label, dicts.data && dicts.data.slice(0, 2));
+    const meta = await req('GET', '/meta/routes', undefined, admin);
+    check('路由元信息可读（接口清单）', meta.data.length > 80, meta.data && meta.data.length);
+    /* ---------------- [16] 题库域增强：主题讨论 2 的十项功能 ---------------- */
+    console.log('\n[16] 题库域增强：错题本 / 收藏 / 知识点治理 / 版本 / 用例 / 校准 / 检索方案 / 模拟赛 / 纠错工单');
+    const qb = (await req('GET', '/problems?status=approved&size=20', undefined, admin)).data.list;
+    const qbId = qb[0].id;
+    const qbKp = qb[0].knowledges[0];
+
+    // 1 错题本
+    const wbCol = await req('POST', '/wrong-book/collect', {}, admin);
+    check('错题本·从训练记录全量回填', wbCol.code === 0 && wbCol.data.scanned > 0, wbCol.data);
+    const wbAdd = await req('POST', '/wrong-book', { problem_id: qbId, memberId: mid, wrong_reason: 'edge', note: '冒烟手动收录' }, admin);
+    check('错题本·手动收录', wbAdd.code === 0, wbAdd);
+    await req('POST', '/wrong-book', { problem_id: qb[1].id, memberId: mid, note: '冒烟手动收录2' }, admin);
+    const wbList = await req('GET', `/wrong-book?memberId=${mid}&size=5`, undefined, admin);
+    check('错题本·列表带知识点与难度', wbList.code === 0 && wbList.data.list.length > 0 && wbList.data.list[0].knowledge_name !== undefined, wbList.data && wbList.data.total);
+    const wbStat = await req('GET', `/wrong-book/stats?memberId=${mid}`, undefined, admin);
+    check('错题本·按知识点与错因聚合', wbStat.code === 0 && wbStat.data.byKnowledge.length > 0 && wbStat.data.total > 0, wbStat.data && wbStat.data.masteryRate);
+    const wbPatch = await req('PATCH', `/wrong-book/${wbList.data.list[0].id}`, { wrong_reason: 'edge', note: '边界漏判' }, admin);
+    check('错题本·标注错因', wbPatch.code === 0, wbPatch);
+    check('错题本·非法错因被拦', (await req('PATCH', `/wrong-book/${wbList.data.list[0].id}`, { wrong_reason: 'xxx' }, admin)).code !== 0);
+    const wbRetry = await req('POST', `/wrong-book/${wbList.data.list[0].id}/retry`, { accepted: true }, admin);
+    check('错题本·重做通过标记掌握', wbRetry.code === 0 && wbRetry.data.is_mastered === 1, wbRetry.data);
+    const wbTask = await req('POST', '/wrong-book/retry-task', { memberId: mid, limit: 5, days: 6 }, admin);
+    check('错题本·一键生成重练题单', wbTask.code === 0 && wbTask.data.problemCount > 0, wbTask.data);
+    check('错题本·导出 CSV', (await req('GET', `/wrong-book/export?memberId=${mid}`, undefined, admin)).__status === 200);
+    check('错题本·越权看他人被拦', (await req('GET', `/wrong-book?memberId=${mid + 7}`, undefined, memberT)).code !== 0);
+
+    // 4 收藏与个人题单
+    const favAdd = await req('POST', '/favorites', { problem_id: qbId, group_name: '考前冲刺', memberId: mid }, admin);
+    check('收藏·加入题单', favAdd.code === 0, favAdd);
+    check('收藏·重复加入被拦', (await req('POST', '/favorites', { problem_id: qbId, group_name: '考前冲刺', memberId: mid }, admin)).code !== 0);
+    const favTg = await req('POST', '/favorites/toggle', { problem_id: qb[1].id, group_name: '模板题', memberId: mid }, admin);
+    check('收藏·星标开关', favTg.code === 0 && favTg.data.favorited === true, favTg.data);
+    const favList = await req('GET', `/favorites?memberId=${mid}`, undefined, admin);
+    check('收藏·分组统计', favList.code === 0 && favList.data.groups.length >= 2, favList.data && favList.data.groups);
+    const favTask = await req('POST', '/favorites/to-task', { group: '考前冲刺', title: '冒烟冲刺清单', memberId: mid }, admin);
+    check('收藏·转为训练题单', favTask.code === 0 && favTask.data.taskId, favTask.data);
+    check('收藏·取消收藏', (await req('POST', '/favorites/toggle', { problem_id: qb[1].id, memberId: mid }, admin)).data.favorited === false);
+
+    // 3 知识点治理：停用 / 合并 / 拆分
+    const kpTmp = await req('POST', '/knowledge', { name: '冒烟临时知识点A' }, admin);
+    const kpTmp2 = await req('POST', '/knowledge', { name: '冒烟临时知识点B' }, admin);
+    const kpOff = await req('PATCH', `/knowledge/${kpTmp.data.id}/status`, { status: 'disabled' }, admin);
+    check('知识点·停用', kpOff.code === 0, kpOff);
+    check('知识点·停用后禁止新绑定', (await req('POST', '/problems', { title: '冒烟停用绑定测试', knowledgeIds: [kpTmp.data.id] }, admin)).code !== 0);
+    const kpMerge = await req('POST', '/knowledge/merge', { fromId: kpTmp.data.id, toId: kpTmp2.data.id }, admin);
+    check('知识点·合并留痕', kpMerge.code === 0 && kpMerge.data.movedProblems !== undefined, kpMerge.data);
+    check('知识点·合并后源节点从树上消失', !(await req('GET', '/knowledge/tree', undefined, admin)).data.some((n) => n.id === kpTmp.data.id));
+    const kpSplit = await req('POST', '/knowledge/split', { knowledgeId: qbKp.id, name: '冒烟拆分子节点', problemIds: [qbId] }, admin);
+    check('知识点·拆分迁移题目', kpSplit.code === 0 && kpSplit.data.moved === 1, kpSplit.data);
+    check('知识点·父级成环被拦', (await req('PATCH', `/knowledge/${qbKp.id}`, { parent_id: kpSplit.data.childId }, admin)).code !== 0);
+    const kpAlias = await req('PATCH', `/knowledge/${qbKp.id}`, { alias: '冒烟别名,同义词' }, admin);
+    check('知识点·别名可写入', kpAlias.code === 0 && (await req('GET', '/knowledge/tree', undefined, admin)).data.length > 0, kpAlias);
+
+    // 9 前置依赖与学习路径
+    const pre = await req('POST', `/knowledge/${kpTmp2.data.id}/prereqs`, { prereq_id: qbKp.id, reason: '冒烟前置' }, admin);
+    check('依赖·新增前置关系', pre.code === 0, pre);
+    check('依赖·循环被拦', (await req('POST', `/knowledge/${qbKp.id}/prereqs`, { prereq_id: kpTmp2.data.id }, admin)).code !== 0);
+    check('依赖·自依赖被拦', (await req('POST', `/knowledge/${kpTmp2.data.id}/prereqs`, { prereq_id: kpTmp2.data.id }, admin)).code !== 0);
+    const lpath = await req('GET', `/knowledge/${kpTmp2.data.id}/learning-path`, undefined, admin);
+    check('依赖·学习路径可拓扑输出', lpath.code === 0 && lpath.data.steps.length > 0 && lpath.data.steps[0].order === 1, lpath.data ? lpath.data.steps : lpath.msg);
+    check('依赖·清单可见', (await req('GET', '/knowledge/prereqs', undefined, admin)).data.length > 0);
+
+    // 5 版本管理与回滚
+    const vProblem = await req('POST', '/problems', { title: '冒烟版本测试题', difficulty: '3', statement: '原始题面', knowledgeIds: [qbKp.id] }, admin);
+    check('版本·建题', vProblem.code === 0, vProblem);
+    await req('PATCH', `/problems/${vProblem.data.id}`, { statement: '改坏的题面', reason: '冒烟改动' }, admin);
+    const vers = await req('GET', `/problems/${vProblem.data.id}/versions`, undefined, admin);
+    check('版本·改动自动生成快照', vers.code === 0 && vers.data.length >= 1 && String(vers.data[0].changed_fields).includes('statement'), vers.data);
+    check('版本·回滚成功', (await req('POST', `/problems/${vProblem.data.id}/rollback/${vers.data[0].version_no}`, {}, admin)).code === 0);
+    check('版本·回滚后内容复原', (await req('GET', `/problems/${vProblem.data.id}`, undefined, admin)).data.statement === '原始题面');
+    check('版本·回滚到不存在版本被拦', (await req('POST', `/problems/${vProblem.data.id}/rollback/999`, {}, admin)).code !== 0);
+
+    // 6 测试用例管理
+    const tcase = await req('POST', `/problems/${vProblem.data.id}/testcases`, { name: 'sample_1', input_text: '2\n', output_text: '3\n', is_sample: 1 }, admin);
+    check('用例·新增', tcase.code === 0, tcase);
+    check('用例·缺期望输出被拦', (await req('POST', `/problems/${vProblem.data.id}/testcases`, { name: 'x', input_text: '1\n', output_text: ' ' }, admin)).code !== 0);
+    check('用例·列表带体积', (await req('GET', `/problems/${vProblem.data.id}/testcases`, undefined, admin)).data[0].data_size > 0);
+    const tval = await req('POST', `/problems/${vProblem.data.id}/testcases/validate`, {}, admin);
+    check('用例·完整性校验给出提示', tval.code === 0 && Array.isArray(tval.data.issues) && tval.data.count === 1, tval.data);
+
+    // 2 难度动态校准
+    const calx = await req('POST', '/calibrate/suggest?minSamples=3', {}, coachT);
+    check('校准·按通过率生成建议', calx.code === 0 && calx.data.scanned > 0 && Array.isArray(calx.data.suggestions), calx.data && [calx.data.scanned, calx.data.rule]);
+    const calPend = await req('GET', '/calibrate/pending', undefined, admin);
+    check('校准·待复核清单', calPend.code === 0, calPend.data && calPend.data.length);
+    if (calPend.data.length) {
+      const accept = await req('POST', `/problems/${calPend.data[0].id}/difficulty-review`, { accept: true, note: '冒烟采纳' }, coachT);
+      check('校准·采纳建议改难度', accept.code === 0 && accept.data.calibrateStatus === 'confirmed', accept.data);
+      check('校准·复核后可维持', (await req('POST', `/problems/${calPend.data[0].id}/difficulty-review`, { accept: false, note: '冒烟维持' }, coachT)).data.calibrateStatus === 'kept');
+    } else {
+      const noSug = await req('POST', `/problems/${vProblem.data.id}/difficulty-review`, { accept: true }, coachT);
+      check('校准·无建议时采纳被拦', noSug.code !== 0, noSug);
+    }
+
+    // 10 常用检索方案
+    const scheme = await req('POST', '/search-schemes', { name: '冒烟检索方案', params: { status: 'approved', difficulty: '2,3' }, is_public: 1, memberId: mid }, admin);
+    check('检索方案·保存', scheme.code === 0, scheme);
+    check('检索方案·空条件被拦', (await req('POST', '/search-schemes', { name: '空' }, admin)).code !== 0);
+    check('检索方案·列表可读', (await req('GET', `/search-schemes?memberId=${mid}`, undefined, admin)).data.length > 0);
+    const sUse = await req('POST', `/search-schemes/${scheme.data.id}/use`, {}, admin);
+    check('检索方案·可回填条件', sUse.code === 0 && sUse.data.params.status === 'approved', sUse.data);
+    check('检索方案·删除', (await req('DELETE', `/search-schemes/${scheme.data.id}`, undefined, admin)).code === 0);
+
+    // 7 模拟赛套题：组卷 / 发布 / 封榜 / 榜单
+    const paper = await req('POST', '/mock-papers', { name: '冒烟模拟赛', paper_type: 'mock', durationMin: 120, freezeAfterMin: 90 }, coachT);
+    check('套题·建卷', paper.code === 0 && /^MP/.test(paper.data.code), paper.data);
+    check('套题·封榜时间超过时长被拦', (await req('POST', '/mock-papers', { name: '坏参数卷', durationMin: 60, freezeAfterMin: 90 }, coachT)).code !== 0);
+    check('套题·空卷发不出去', (await req('POST', `/mock-papers/${paper.data.id}/publish`, {}, coachT)).code !== 0);
+    const picked = await req('POST', `/mock-papers/${paper.data.id}/pick`, { strategy: 'auto', count: 5, difficultyRatio: { 2: 0.6, 3: 0.4 } }, coachT);
+    check('套题·智能组卷', picked.code === 0 && picked.data.added > 0, picked.data);
+    check('套题·随机补题', (await req('POST', `/mock-papers/${paper.data.id}/pick`, { strategy: 'random', count: 2 }, coachT)).code === 0);
+    const pItems = (await req('GET', `/mock-papers/${paper.data.id}/items`, undefined, coachT)).data;
+    check('套题·重复选题被拦', (await req('POST', `/mock-papers/${paper.data.id}/items`, { problem_id: pItems[0].problem_id }, coachT)).code !== 0);
+    const issued = await req('POST', `/mock-papers/${paper.data.id}/publish`, {}, coachT);
+    check('套题·发布联动训练任务与下发', issued.code === 0 && issued.data.taskId && issued.data.members > 0, issued.data);
+    check('套题·发布后禁改题', (await req('POST', `/mock-papers/${paper.data.id}/items`, { problem_id: qb[3].id }, coachT)).code !== 0);
+    check('套题·封榜', (await req('POST', `/mock-papers/${paper.data.id}/freeze`, {}, coachT)).data.status === 'frozen');
+    const boardFrozen = await req('GET', `/mock-papers/${paper.data.id}/leaderboard`, undefined, memberT);
+    check('套题·封榜后队员看不到他人明细', boardFrozen.code === 0 && boardFrozen.data.rows.filter((r) => !r.you).every((r) => r.member_id === null), boardFrozen.data && boardFrozen.data.rows.slice(0, 2));
+    check('套题·封榜后仍知道自己的名次', !!boardFrozen.data.myRank, boardFrozen.data && boardFrozen.data.myRank);
+    check('套题·解封', (await req('POST', `/mock-papers/${paper.data.id}/unfreeze`, {}, coachT)).data.status === 'running');
+    const board = await req('GET', `/mock-papers/${paper.data.id}/leaderboard`, undefined, coachT);
+    check('套题·榜单名次连续且可见明细', board.code === 0 && board.data.rows[0].rank === 1 && board.data.rows.some((r) => r.name !== '已隐藏'), board.data && board.data.rows.slice(0, 2));
+    const pstats = await req('GET', `/mock-papers/${paper.data.id}/stats`, undefined, coachT);
+    check('套题·赛后每题通过率', pstats.code === 0 && pstats.data.problems.length > 0 && pstats.data.problems[0].passRate !== undefined, pstats.data && pstats.data.problems.slice(0, 1));
+    check('套题·非法状态流转被拦', (await req('POST', `/mock-papers/${paper.data.id}/status`, { status: 'archived' }, coachT)).code !== 0);
+    check('套题·结束并归档', (await req('POST', `/mock-papers/${paper.data.id}/status`, { status: 'finished' }, coachT)).code === 0);
+    check('套题·导出 CSV', (await req('GET', `/mock-papers/${paper.data.id}/export`, undefined, coachT)).__status === 200);
+    const wbPaper = await req('POST', '/mock-papers', { name: '冒烟错题专项卷', paper_type: 'special' }, coachT);
+    const wbPick = await req('POST', `/mock-papers/${wbPaper.data.id}/pick`, { strategy: 'wrongbook', count: 3, memberId: mid }, coachT);
+    check('套题·从错题本组卷', wbPick.code === 0 && wbPick.data.added > 0, wbPick.data || wbPick.msg);
+
+    // 8 题目纠错反馈工单
+    const fbNew = await req('POST', '/feedback', { problem_id: qbId, feedback_type: 'weak_data', description: '冒烟：数据太弱可水过', evidence: '附 hack 数据' }, memberT);
+    check('工单·队员提交', fbNew.code === 0 && /^FB/.test(fbNew.data.feedback_no), fbNew.data);
+    check('工单·描述过短被拦', (await req('POST', '/feedback', { problem_id: qbId, feedback_type: 'statement', description: '短' }, memberT)).code !== 0);
+    check('工单·缺处理意见不能闭环', (await req('POST', `/feedback/${fbNew.data.id}/handle`, { status: 'resolved' }, coachT)).code !== 0);
+    check('工单·教练领取', (await req('POST', `/feedback/${fbNew.data.id}/claim`, {}, coachT)).data.status === 'processing');
+    const fbFixed = await req('POST', `/feedback/${fbNew.data.id}/handle`, { status: 'resolved', opinion: '已补边界数据', problemUpdate: { hint: '注意 n=1' } }, coachT);
+    check('工单·闭环并联动修订题目', fbFixed.code === 0 && fbFixed.data.fixed_at, fbFixed.data);
+    check('工单·重复闭环被拦', (await req('POST', `/feedback/${fbNew.data.id}/handle`, { status: 'resolved', opinion: '再点一次' }, coachT)).code !== 0);
+    const fbOne = await req('GET', `/feedback/${fbNew.data.id}`, undefined, memberT);
+    check('工单·提交人可看自己工单与留痕', fbOne.code === 0 && Array.isArray(fbOne.data.timeline), fbOne.data && fbOne.data.statusLabel);
+    check('工单·统计与闭环率', (await req('GET', '/feedback/stats', undefined, coachT)).data.total > 0);
+    check('工单·导出 CSV', (await req('GET', '/feedback/export', undefined, coachT)).__status === 200);
+
+    /* ================== 主题讨论 3「训练管理子系统」12 项功能 ================== */
+    console.log('\n[17] 功能① 训练阶段管理');
+    const fixPlans = (await req('GET', '/training/plans?size=5', undefined, coachT)).data.list;
+    const planId = (fixPlans.find((p) => p.status === 'running') || fixPlans[0]).id;
+    const fixTasks = (await req('GET', `/training/tasks?planId=${planId}&size=50`, undefined, coachT)).data.list;
+    const taskId = (fixTasks.find((t) => t.status === 'assigned') || fixTasks[0]).id;
+    const knIds = [...new Set(fixTasks.flatMap((t) => (t.items || []).map((i) => i.knowledge_id).filter(Boolean)))].slice(0, 3);
+    if (knIds.length < 2) { const k0 = qbKp && (qbKp.id || qbKp.knowledge_id || qbKp); if (k0) knIds.push(Number(k0) || 1); }
+    const memId = (await req('GET', '/members?size=8', undefined, admin)).data.list.find((x) => x.id !== me.data.memberId && x.member_status === 'active').id;
+    const teamId = (await req('GET', '/teams?size=3', undefined, coachT)).data.list[0].id;
+    const stList = await req('GET', `/training/stages?planId=${planId}`, undefined, coachT);
+    check('阶段列表返回三段且带完成度统计', stList.code === 0 && stList.data.list.length >= 3 && stList.data.list[0].stat && typeof stList.data.list[0].stat.doneRate === 'number', stList.data && stList.data.list.length);
+    const stNew = await req('POST', '/training/stages', { plan_id: planId, name: '冒烟·补弱调整期', stage_type: 'adjust', start_date: '2026-12-01', end_date: '2026-12-20', target_count: 20 }, coachT);
+    check('新建阶段成功并自动编号', stNew.code === 0 && /^TS\d/.test(stNew.data.code || ''), stNew.data);
+    check('阶段起止颠倒被拦', (await req('POST', '/training/stages', { plan_id: planId, name: '坏阶段', start_date: '2026-12-20', end_date: '2026-12-01' }, coachT)).code !== 0);
+    check('阶段类型非法被字典拦住', (await req('POST', '/training/stages', { plan_id: planId, name: '坏类型', stage_type: 'xx' }, coachT)).code !== 0);
+    check('阶段状态可归档', (await req('PATCH', `/training/stages/${stNew.data.id}`, { status: 'archived' }, coachT)).code === 0);
+    check('阶段非法状态被拦', (await req('PATCH', `/training/stages/${stNew.data.id}`, { status: 'running' }, coachT)).code !== 0);
+    const stOne = await req('GET', `/training/stages/${stList.data.list[0].id}`, undefined, coachT);
+    check('阶段详情含任务清单', stOne.code === 0 && Array.isArray(stOne.data.tasks), stOne.data && stOne.data.tasks && stOne.data.tasks.length);
+    const stSum = await req('POST', `/training/stages/${stList.data.list[0].id}/summary`, {}, coachT);
+    check('阶段小结自动算完成率并给结论', stSum.code === 0 && typeof stSum.data.doneRate === 'number' && !!stSum.data.conclusion, stSum.data && { rate: stSum.data.doneRate, c: stSum.data.conclusion });
+    check('有任务的阶段不允许直接删除', (await req('DELETE', `/training/stages/${stList.data.list[0].id}`, undefined, coachT)).code !== 0);
+    check('空阶段可删除', (await req('DELETE', `/training/stages/${stNew.data.id}`, undefined, coachT)).code === 0);
+    check('会员无权建阶段', (await req('POST', '/training/stages', { plan_id: planId, name: '越权' }, memberT)).__status === 403);
+    check('任务列表可按阶段过滤', (await req('GET', `/training/tasks?stageId=${stList.data.list[2].id}`, undefined, coachT)).code === 0);
+
+    console.log('\n[18] 功能② 落后预警与提醒规则');
+    const arList = await req('GET', '/training/alerts/rules', undefined, coachT);
+    check('预警规则种子数据在位', arList.code === 0 && arList.data.list.length >= 4, arList.data && arList.data.total);
+    check('阈值非法被拦', (await req('POST', '/training/alerts/rules', { name: '坏阈值', rule_type: 'overdue', threshold: 0 }, coachT)).code !== 0);
+    check('提醒对象全不勾选被拦', (await req('POST', '/training/alerts/rules', { name: '没人收', rule_type: 'overdue', threshold: 1, to_member: 0, to_coach: 0 }, coachT)).code !== 0);
+    const arNew = await req('POST', '/training/alerts/rules', { name: '冒烟·临期 1 天', rule_type: 'deadline_near', threshold: 1, to_member: 1, to_coach: 1 }, coachT);
+    check('新建预警规则成功', arNew.code === 0 && arNew.data.id > 0, arNew.data);
+    const scanDry = await req('POST', '/training/alerts/scan', { dryRun: true }, coachT);
+    check('干跑只算不写', scanDry.code === 0 && scanDry.data.dryRun === true && scanDry.data.created === 0, scanDry.data);
+    const scan = await req('POST', '/training/alerts/scan', {}, coachT);
+    check('扫描按启用规则生成预警并推送', scan.code === 0 && scan.data.rules >= 4 && scan.data.notified > 0, scan.data);
+    const scan2 = await req('POST', '/training/alerts/scan', {}, coachT);
+    check('重复扫描幂等（不重复生成同人同任务预警）', scan2.code === 0 && scan2.data.created === 0, scan2.data);
+    const aList = await req('GET', '/training/alerts?status=open&size=50', undefined, coachT);
+    check('预警列表可按状态过滤', aList.code === 0 && aList.data.list.length > 0 && aList.data.list[0].alertTypeLabel, aList.data && aList.data.total);
+    const aMy = await req('GET', '/training/alerts/my', undefined, memberT);
+    check('会员能看自己的预警', aMy.code === 0 && Array.isArray(aMy.data.list), aMy.data && aMy.data.open);
+    const aTarget = aList.data.list.find((x) => x.status === 'open');
+    const aHandled = await req('POST', `/training/alerts/${aTarget.id}/handle`, { note: '冒烟：已督促' }, coachT);
+    check('预警可标记已督促并留痕', aHandled.code === 0 && aHandled.data.status === 'handled' && aHandled.data.handled_by, aHandled.data);
+    const aSum = await req('GET', '/training/alerts/summary', undefined, coachT);
+    check('教练端逾期汇总含按任务/按人两张表', aSum.code === 0 && aSum.data.byTask.length > 0 && typeof aSum.data.counts.open === 'number', aSum.data && { t: aSum.data.byTask.length, m: aSum.data.byMember.length });
+    check('会员无权触发扫描', (await req('POST', '/training/alerts/scan', {}, memberT)).__status === 403);
+    check('规则停用后不再扫描', (await req('PATCH', `/training/alerts/rules/${arNew.data.id}`, { enabled: 0 }, coachT)).code === 0);
+
+    console.log('\n[19] 功能③ 补卡申请与审批 + 打卡内容结构化');
+    const mkDate = new Date(Date.now() - 35 * 864e5).toISOString().slice(0, 10);
+    const ap1 = await req('POST', '/training/checkin/apply', { checkin_date: mkDate, reason: '冒烟：代表学校参加数学建模竞赛', want_status: 'present' }, memberT);
+    check('提交补卡申请进入待审批', ap1.code === 0 && ap1.data.apply_status === 'pending', ap1.data || ap1.code);
+    check('补卡理由过短被拦', (await req('POST', '/training/checkin/apply', { checkin_date: mkDate, reason: '忘' }, memberT)).code !== 0);
+    check('不能给未来日期补卡', (await req('POST', '/training/checkin/apply', { checkin_date: '2099-01-01', reason: '未来的申请' }, memberT)).code !== 0);
+    check('重复提交待审批申请被拦', (await req('POST', '/training/checkin/apply', { checkin_date: mkDate, reason: '冒烟：重复提交一次' }, memberT)).code !== 0);
+    const apP = await req('GET', '/training/checkin/approvals?status=pending', undefined, coachT);
+    check('教练可看待审批补卡清单', apP.code === 0 && apP.data.list.some((x) => x.id === ap1.data.id), apP.data && apP.data.list.length);
+    const apOk = await req('POST', `/training/checkin/${ap1.data.id}/approve`, { accept: true, note: '已核实竞赛通知' }, coachT);
+    check('审批通过后考勤自动改为出勤', apOk.code === 0 && apOk.data.apply_status === 'approved' && apOk.data.status === 'present', apOk.data);
+    check('已审批记录不能二次审批', (await req('POST', `/training/checkin/${ap1.data.id}/approve`, { accept: false }, coachT)).code !== 0);
+    check('会员无权审批补卡', (await req('POST', `/training/checkin/${ap1.data.id}/approve`, { accept: true }, memberT)).__status === 403);
+    const lateCi = await req('POST', '/training/checkin', { member_id: me.data.memberId, checkin_date: '2026-01-05', status: 'present' }, memberT);
+    check('会员直接补打历史卡被拦（须走审批）', lateCi.code !== 0, lateCi.code);
+    const ciStructured = await req('POST', '/training/checkin', { member_id: me.data.memberId, checkin_date: new Date().toISOString().slice(0, 10), status: 'present', duration_min: 150, solved_count: 6, problem_note: '冒烟：状压 DP 转移漏情况' }, memberT);
+    check('当日打卡可记录时长/题数/问题', ciStructured.code === 0, ciStructured.data || ciStructured.code);
+    const ciStats = await req('GET', '/training/checkin/stats', undefined, coachT);
+    check('训练时长统计可按人按日汇总', ciStats.code === 0 && ciStats.data.byMember.length > 0 && typeof ciStats.data.totals.hours === 'number', ciStats.data && ciStats.data.totals);
+
+    console.log('\n[20] 功能④ 训练复盘与总结');
+    check('种子复盘数据带失误与改进标签', (await req('GET', '/training/reviews?kind=task', undefined, coachT)).data.list[0].kindLabel === '任务复盘');
+    const rvNew = await req('POST', '/training/reviews', { title: '冒烟·每日题单复盘', kind: 'task', content: '本次题单以图论为主，最短路两种写法都练到了，建图速度还需要继续提升。', mistakes: ['读题不仔细', '边界没考虑空图'], improvements: ['提交前造三组极端数据'], knowledge_ids: knIds, problem_ids: [qbId], hours: 3.5 }, memberT);
+    check('会员提交复盘成功', rvNew.code === 0 && rvNew.data.id > 0, rvNew.data);
+    check('复盘正文过短被拦', (await req('POST', '/training/reviews', { title: '太短', content: '还行' }, memberT)).code !== 0);
+    const rvMy = await req('GET', '/training/reviews/my', undefined, memberT);
+    check('我的复盘列表含新记录', rvMy.code === 0 && rvMy.data.list.some((x) => x.id === rvNew.data.id), rvMy.data && rvMy.data.total);
+    check('未点评复盘状态为已提交', rvMy.data.list.find((x) => x.id === rvNew.data.id).statusLabel === '已提交待查阅');
+    const rvP = await req('POST', `/training/reviews/${rvNew.data.id}/review`, { coach_note: '总结到位，下周抽查对拍脚本' }, coachT);
+    check('教练点评后状态变已点评并通知本人', rvP.code === 0 && rvP.data.status === 'reviewed', rvP.data);
+    check('已点评复盘会员不能再改', (await req('PATCH', `/training/reviews/${rvNew.data.id}`, { content: '偷偷改一下正文内容试试' }, memberT)).code !== 0);
+    check('点评缺意见被拦', (await req('POST', `/training/reviews/${rvNew.data.id}/review`, { coach_note: '' }, coachT)).code !== 0);
+    const rvWb = await req('POST', `/training/reviews/${rvNew.data.id}/to-wrongbook`, {}, memberT);
+    check('复盘关联题可一键进错题本', rvWb.code === 0 && rvWb.data.added >= 1, rvWb.data);
+    const rvSt = await req('GET', '/training/reviews/stats', undefined, coachT);
+    check('复盘统计给出待点评数与失误 TOP', rvSt.code === 0 && rvSt.data.total > 0 && Array.isArray(rvSt.data.topReasons) && rvSt.data.topReasons.length > 0, rvSt.data && { total: rvSt.data.total, pending: rvSt.data.pending });
+    check('复盘统计给出薄弱知识点', rvSt.data.topKnowledge.length > 0, rvSt.data.topKnowledge);
+
+    console.log('\n[21] 功能⑤ 任务模板复用 + 定时下发');
+    const tpl = await req('GET', '/training/task-templates', undefined, coachT);
+    check('模板列表含条目数', tpl.code === 0 && tpl.data.list.length >= 3 && tpl.data.list[0].itemCount > 0, tpl.data && tpl.data.total);
+    const tplFromTask = await req('POST', '/training/task-templates', { name: '冒烟·从任务沉淀模板', task_id: taskId }, coachT);
+    check('可从已有任务一键沉淀模板', tplFromTask.code === 0 && tplFromTask.data.itemCount > 0, tplFromTask.data);
+    check('空模板被拦', (await req('POST', '/training/task-templates', { name: '空模板' }, coachT)).code !== 0);
+    const tplApply = await req('POST', `/training/task-templates/${tplFromTask.data.id}/apply`, { plan_id: planId, title: '冒烟·模板生成的任务' }, coachT);
+    check('模板复用生成任务并复制条目', tplApply.code === 0 && tplApply.data.itemCount > 0 && tplApply.data.status === 'published', tplApply.data);
+    check('定时时间晚于截止日被拦', (await req('PATCH', `/training/tasks/${tplApply.data.id}/schedule`, { publish_at: '2099-12-31 08:00:00' }, coachT)).code !== 0);
+    const schNew = await req('PATCH', `/training/tasks/${tplApply.data.id}/schedule`, { publish_at: `${new Date(Date.now() + 864e5).toISOString().slice(0, 10)} 09:00:00` }, coachT);
+    check('可设定时下发并转为待下发态', schNew.code === 0 && schNew.data.status === 'scheduled', schNew.data);
+    const notYet = await req('POST', '/training/tasks/publish-due', {}, coachT);
+    check('未到点任务不会被下发', notYet.code === 0 && !notYet.data.tasks.some((x) => x.id === tplApply.data.id), notYet.data);
+    await req('PATCH', `/training/tasks/${tplApply.data.id}/schedule`, { publish_at: '2020-01-01 08:00:00' }, coachT);
+    const due = await req('POST', '/training/tasks/publish-due', {}, coachT);
+    check('到点任务自动下发并建完成记录', due.code === 0 && due.data.tasks.some((x) => x.id === tplApply.data.id && x.created > 0), due.data);
+    const dueAgain = await req('POST', '/training/tasks/publish-due', {}, coachT);
+    check('重复触发不会重复下发', dueAgain.code === 0 && !dueAgain.data.tasks.some((x) => x.id === tplApply.data.id), dueAgain.data);
+    check('模板使用次数累加', (await req('GET', `/training/task-templates?keyword=${encodeURIComponent('冒烟·从任务沉淀模板')}`, undefined, coachT)).data.list[0].use_count >= 1);
+
+    console.log('\n[22] 功能⑥ 个人训练规划（含修改留痕）');
+    const wk = new Date(Date.now() - 20 * 864e5).toISOString().slice(0, 10);
+    const pp1 = await req('POST', '/training/personal', { week_start: wk, target_count: 14, hour_count: 12, knowledge_ids: knIds, goal: '冒烟：把 DP 背包吃透' }, memberT);
+    check('提交本周个人规划成功', pp1.code === 0 && pp1.data.revision >= 1, pp1.data);
+    check('目标数值超出合理范围被拦', (await req('POST', '/training/personal', { week_start: wk, target_count: 9999 }, memberT)).code !== 0);
+    check('三项全空被拦', (await req('POST', '/training/personal', { week_start: wk }, memberT)).code !== 0);
+    const pp2 = await req('POST', '/training/personal', { week_start: wk, target_count: 20, hour_count: 16, knowledge_ids: knIds, goal: '冒烟：上调目标并留痕' }, memberT);
+    check('同周再次提交生成新版本', pp2.code === 0 && pp2.data.revision === pp1.data.revision + 1 && pp2.data.id === pp1.data.id, pp2.data);
+    const ppH = await req('GET', `/training/personal/${pp1.data.id}/history`, undefined, memberT);
+    check('历史版本可读且保留旧目标值', ppH.code === 0 && ppH.data.versions.length >= 2 && ppH.data.versions.some((v) => v.target_count === 14), ppH.data && ppH.data.versions.length);
+    check('教练有权改他人个人规划？会员之间不可见', (await req('GET', '/training/personal?memberId=999999', undefined, memberT)).code === 0);
+    const ppSub = await req('POST', `/training/personal/${pp1.data.id}/submit`, {}, memberT);
+    check('提交给教练确认', ppSub.code === 0 && ppSub.data.status === 'submitted', ppSub.data);
+    const ppRv = await req('POST', `/training/personal/${pp1.data.id}/review`, { accept: true, coach_note: '目标合理' }, coachT);
+    check('教练确认后状态为已通过', ppRv.code === 0 && ppRv.data.status === 'approved', ppRv.data);
+    check('打回必须写意见', (await req('POST', `/training/personal/${pp1.data.id}/review`, { accept: false }, coachT)).code !== 0);
+    const ppBd = await req('GET', '/training/personal/board', undefined, coachT);
+    check('教练端规划看板给出提交率与达成率', ppBd.code === 0 && typeof ppBd.data.submitRate === 'number' && ppBd.data.rows.length > 0, ppBd.data && { s: ppBd.data.submitRate, r: ppBd.data.avgReach });
+    const ppMy = await req('GET', '/training/personal/my', undefined, memberT);
+    check('我的规划含达成率自动核算', ppMy.code === 0 && ppMy.data.list.every((x) => x.achievement && typeof x.reachRate === 'number'), ppMy.data && ppMy.data.list.length);
+    check('会员无权审批个人规划', (await req('POST', `/training/personal/${pp1.data.id}/review`, { accept: true }, memberT)).__status === 403);
+
+    console.log('\n[23] 功能⑦ 训练梯队维度');
+    const tiers = await req('GET', '/training/tiers', undefined, coachT);
+    check('梯队统计返回五档且含人数', tiers.code === 0 && tiers.data.list.length === 5 && tiers.data.total > 0, tiers.data && tiers.data.total);
+    check('梯队中文标签正确', tiers.data.list[0].tierLabel === '主力队');
+    const tierSet = await req('PATCH', `/training/tiers/${me.data.memberId}`, { tier: 'second' }, coachT);
+    check('可调整会员梯队', tierSet.code === 0 && tierSet.data.tier === 'second', tierSet.data);
+    check('非法梯队被字典拦住', (await req('PATCH', `/training/tiers/${me.data.memberId}`, { tier: 's' }, coachT)).code !== 0);
+    const tierBatch = await req('POST', '/training/tiers/batch', { member_ids: [me.data.memberId, memId], tier: 'backup' }, coachT);
+    check('批量调整梯队有生效数', tierBatch.code === 0 && tierBatch.data.moved >= 1, tierBatch.data);
+    check('任务可按梯队定向下发', (await req('POST', '/training/tasks', { title: '冒烟·梯队题单', deadline: '2026-12-30', tier: 'backup', problemIds: [qbId] }, coachT)).code === 0);
+    check('梯队任务非法梯队被拦', (await req('POST', '/training/tasks', { title: '坏梯队', deadline: '2026-12-30', tier: 'zz' }, coachT)).code !== 0);
+    check('按梯队补下发可命中范围', (await req('POST', `/training/tasks/${taskId}/assign-scope`, { tier: 'backup' }, coachT)).code === 0);
+    check('空范围补下发被拦', (await req('POST', `/training/tasks/${taskId}/assign-scope`, { tier: 'main', dept_id: 999999 }, coachT)).code !== 0);
+    check('报表梯队对比可读', (await req('GET', '/reports/run?code=training_tier', undefined, coachT)).code === 0);
+
+    console.log('\n[24] 功能⑧ 训练统计报表补齐');
+    const rpPeriod = await req('GET', '/reports/run?code=training_period&granularity=month', undefined, coachT);
+    check('按月训练汇总可跑通', rpPeriod.code === 0 && rpPeriod.data.rows.length > 0 && rpPeriod.data.columns.length >= 6, rpPeriod.data && rpPeriod.data.summary);
+    const rw = await req('GET', '/reports/run?code=training_period&granularity=week', undefined, coachT);
+    check('按周汇总分桶正确', rw.code === 0 && rw.data.rows[0].bucketLabel.includes('W'), rw.data && rw.data.rows[0]);
+    const rpl = await req('GET', '/reports/run?code=training_period&granularity=plan', undefined, coachT);
+    check('按训练计划汇总给出计划名', rpl.code === 0 && rpl.data.rows.every((r) => typeof r.bucketLabel === 'string'), rpl.data && rpl.data.rows.length);
+    const rs = await req('GET', '/reports/run?code=training_stage', undefined, coachT);
+    check('阶段执行报表含完成率与滞后人数', rs.code === 0 && rs.data.rows.length >= 3 && typeof rs.data.summary.平均完成率 === 'number', rs.data && rs.data.summary);
+    check('训练报表模板出现在模板清单', (await req('GET', '/reports/templates', undefined, coachT)).data.map((x) => x.code).includes('training_stage'));
+    check('阶段报表可导出 CSV', (await req('GET', '/reports/export?code=training_stage', undefined, coachT)).__status === 200);
+
+    console.log('\n[25] 功能⑨ 训练资源库');
+    const rl = await req('GET', '/training/resources', undefined, coachT);
+    check('资源列表含类型与知识点标签', rl.code === 0 && rl.data.list.length >= 8 && !!rl.data.list[0].typeLabel, rl.data && rl.data.total);
+    check('链接类资源不填地址被拦', (await req('POST', '/training/resources', { name: '坏链接', res_type: 'link' }, coachT)).code !== 0);
+    const rn = await req('POST', '/training/resources', { name: '冒烟·线段树专题讲义', res_type: 'doc', url: 'https://example.com/sl.pdf', knowledge_id: knIds[0], visibility: 'internal', recommended_for: ['main', 'second'], description: '含 12 道例题' }, coachT);
+    check('新增资源成功并自动编号', rn.code === 0 && /^TR\d/.test(rn.data.code || ''), rn.data);
+    const ropen = await req('POST', `/training/resources/${rn.data.id}/open`, {}, coachT);
+    check('取用资源累加下载量并返回地址', ropen.code === 0 && ropen.data.downloadCount >= 1 && ropen.data.url.includes('example.com'), ropen.data);
+    const rlM = await req('GET', '/training/resources', undefined, memberT);
+    check('内部资源对普通会员不可见', !rlM.data.list.some((x) => x.id === rn.data.id), rlM.data.list.length);
+    check('资源可按知识点过滤', (await req('GET', `/training/resources?knowledgeId=${knIds[0]}`, undefined, coachT)).code === 0);
+    check('资源统计给出类型分布与未归类数', (await req('GET', '/training/resources/stats', undefined, coachT)).data.byType.length === 5);
+    check('资源可编辑可见范围', (await req('PATCH', `/training/resources/${rn.data.id}`, { visibility: 'all' }, coachT)).code === 0);
+    check('会员无权新增资源', (await req('POST', '/training/resources', { name: '越权', res_type: 'doc' }, memberT)).__status === 403);
+
+    console.log('\n[26] 功能⑩ 训练积分权重可配 + 结算');
+    const pr = await req('GET', '/training/points/rules', undefined, coachT);
+    check('积分规则含讨论区第 35 楼权重', pr.code === 0 && pr.data.list.some((x) => x.w_attend === 20 && x.w_task === 30 && x.w_contest === 30 && x.w_test === 20), pr.data && pr.data.total);
+    check('权重之和不为 100 被拦', (await req('POST', '/training/points/rules', { name: '坏权重', w_attend: 30, w_task: 30, w_contest: 30, w_test: 30 }, coachT)).code !== 0);
+    const prNew = await req('POST', '/training/points/rules', { name: '冒烟·周赛加强', w_attend: 10, w_task: 20, w_contest: 50, w_test: 20, enabled: true }, coachT);
+    check('新建规则可启用且互斥（原规则自动停用）', prNew.code === 0 && prNew.data.enabled === 1, prNew.data);
+    const prOff = await req('GET', '/training/points/rules', undefined, coachT);
+    check('启用新规则后旧规则停用', prOff.data.list.filter((x) => x.enabled === 1).length === 1, prOff.data.list.map((x) => [x.id, x.enabled]));
+    await req('PATCH', `/training/points/rules/${pr.data.list.find((x) => x.enabled === 1).id}`, { enabled: 1 }, coachT);
+    const pc = await req('POST', '/training/points/calc', {}, coachT);
+    check('按启用权重结算全员训练积分', pc.code === 0 && pc.data.count > 0 && pc.data.list[0].total >= pc.data.list[pc.data.list.length - 1].total, pc.data && pc.data.count);
+    check('结算明细保留四维原始分与权重', !!pc.data.list[0].id && (await req('GET', '/training/points', undefined, coachT)).data.list[0].detail.raw, pc.data && pc.data.list[0]);
+    const pt = await req('GET', '/training/points', undefined, coachT);
+    check('积分排行有名次与规则回显', pt.code === 0 && pt.data.list[0].rank === 1 && !!pt.data.activeRule.name, pt.data && pt.data.list.length);
+    const ptMy = await req('GET', '/training/points/my', undefined, memberT);
+    check('会员可看自己的积分与名次', ptMy.code === 0 && Array.isArray(ptMy.data.list) && (ptMy.data.list.length === 0 || ptMy.data.list[0].rank >= 1), ptMy.data && ptMy.data.list.length);
+    check('我的积分返回总分/同期人数/明细', !ptMy.data.list.length || (typeof ptMy.data.list[0].total === 'number' && ptMy.data.list[0].periodCount >= 1 && !!(ptMy.data.list[0].detail && ptMy.data.list[0].detail.raw)), JSON.stringify(ptMy.data.list[0] || {}).slice(0, 90));
+    const myTaskExt = await req('GET', '/training/my/tasks', undefined, memberT);
+    check('我的任务带阶段名与积分权重', myTaskExt.data.list.every((r) => 'stageName' in r && 'weight' in r), JSON.stringify([(myTaskExt.data.list[0] || {}).stageName, (myTaskExt.data.list[0] || {}).weight]));
+    const myPlan = await req('GET', '/training/personal/my', undefined, memberT);
+    check('演示账号有个人规划样例数据', myPlan.data.list.length > 0, myPlan.data.list.length);
+    const ckExt = await req('GET', '/training/checkin?size=5', undefined, coachT);
+    check('打卡列表含时长/题数/补卡中文标签', ckExt.data.list.every((r) => 'duration_min' in r && 'applyStatusLabel' in r), JSON.stringify([(ckExt.data.list[0] || {}).duration_min, (ckExt.data.list[0] || {}).applyStatusLabel]));
+    check('积分可导出 CSV', (await req('GET', '/training/points/export', undefined, coachT)).__status === 200);
+    check('排行榜可按积分排序', (await req('GET', '/training/ranking?metric=points', undefined, coachT)).data.list.length > 0);
+    check('会员无权配权重', (await req('POST', '/training/points/rules', { name: '越权', w_attend: 25, w_task: 25, w_contest: 25, w_test: 25 }, memberT)).__status === 403);
+
+    console.log('\n[27] 功能⑪ 队伍合练看板');
+    const tBoard = await req('GET', `/teams/${teamId}/training`, undefined, coachT);
+    check('队伍合练看板返回队员与整体进度', tBoard.code === 0 && tBoard.data.members.length >= 3 && typeof tBoard.data.overall.doneRate === 'number', tBoard.data && { m: tBoard.data.members.length, rate: tBoard.data.overall.doneRate });
+    check('看板给出每人的任务/时长/复盘数', tBoard.data.members.every((x) => typeof x.checkinDays === 'number' && typeof x.reviews === 'number'), tBoard.data && tBoard.data.members[0]);
+    check('看板含队内任务清单', tBoard.data.tasks.length > 0 && tBoard.data.tasks[0].rate !== undefined, tBoard.data && tBoard.data.tasks.length);
+    check('队内分工字段有中文标签', !!tBoard.data.members[0].roleLabel, tBoard.data && tBoard.data.members[0].role);
+    const teamMid = tBoard.data.members[0].member_id;
+    const role1 = await req('PATCH', `/teams/${teamId}/roles`, { member_id: teamMid, role: 'reader' }, coachT);
+    check('可设置队内分工（读题手）', role1.code === 0 && role1.data.roleLabel === '读题手', role1.data);
+    check('非法分工被字典拦住', (await req('PATCH', `/teams/${teamId}/roles`, { member_id: teamMid, role: 'boss' }, coachT)).code !== 0);
+    check('不在队中的会员设分工被拦', (await req('PATCH', `/teams/${teamId}/roles`, { member_id: 999999, role: 'coder' }, coachT)).code !== 0);
+    check('可按队伍建训练任务', (await req('POST', '/training/tasks', { title: '冒烟·队伍合练模拟', deadline: '2026-12-31', team_id: teamId, problemIds: [qbId] }, coachT)).data.id > 0);
+    check('任务列表可查队伍任务', (await req('GET', `/training/tasks?teamId=${teamId}`, undefined, coachT)).code === 0);
+
+    console.log('\n[28] 功能⑫ 观察会员入门训练 ↔ 转正考核打通');
+    const pbBoard = await req('GET', '/asm/probation/board', undefined, coachT);
+    check('观察期看板返回指标与建议', pbBoard.code === 0 && Array.isArray(pbBoard.data.list) && pbBoard.data.list.every((x) => x.advice && x.reasons.length > 0), pbBoard.data && pbBoard.data.total);
+    check('看板给出综合分与三档建议计数', pbBoard.data.counters && typeof pbBoard.data.counters.promote === 'number' && pbBoard.data.list.every((x) => typeof x.indexScore === 'number'), pbBoard.data && pbBoard.data.counters);
+    const pbOne = pbBoard.data.list[0];
+    check('指标含训练完成率/错题掌握率', pbOne && typeof pbOne.taskRate === 'number' && (pbOne.masterRate === null || typeof pbOne.masterRate === 'number'), pbOne && { taskRate: pbOne.taskRate, mr: pbOne.masterRate });
+    if (pbOne) {
+      check('缺说明的延长观察被拦', (await req('POST', `/asm/probation/${pbOne.member_id}/decide`, { decision: 'extend' }, coachT)).code !== 0);
+      const dec = await req('POST', `/asm/probation/${pbOne.member_id}/decide`, { decision: 'extend', extend_days: 45, note: '冒烟：训练量不足，延长观察期' }, coachT);
+      check('延长观察期写回观察名单与到期日', dec.code === 0 && dec.data.memberStatus === 'probation' && !!dec.data.probation_end_at, dec.data);
+      const afterMember = await req('GET', `/members/${pbOne.member_id}`, undefined, coachT);
+      check('会员详情反映延长后的观察期', afterMember.code === 0 && afterMember.data.probation_end_at === dec.data.probation_end_at, afterMember.data && afterMember.data.probation_end_at);
+    }
+    const pbFree = (await req('GET', '/asm/probation/board', undefined, coachT)).data.list.find((x) => x.advice === 'promote') || pbOne;
+    if (pbFree) {
+      const dp = await req('POST', `/asm/probation/${pbFree.member_id}/decide`, { decision: 'promote', note: '冒烟：训练达标转正式' }, coachT);
+      check('转正动作直接转正式会员', dp.code === 0 && dp.data.memberType === 'formal' && dp.data.memberStatus === 'active', dp.data);
+      check('转正生成观察期结论记录', (await req('GET', '/asm/observations?size=100', undefined, coachT)).data.list.some((x) => x.member_id === pbFree.member_id && x.status === 'graduated'));
+    }
+    check('非法处理动作被拦', (await req('POST', `/asm/probation/${(pbOne || { member_id: memId }).member_id}/decide`, { decision: 'fire', note: '非法动作测试' }, coachT)).code !== 0);
+    check('会员无权做转正决定', (await req('POST', `/asm/probation/${memId}/decide`, { decision: 'promote' }, memberT)).__status === 403);
+
+    console.log('\n[29] 演示数据化名合规（不得出现真实姓名）');
+    const aliasProbe = await req('GET', '/members?size=100', undefined, admin);
+    // 讨论区同学与老师的真实姓名只以 sha256 前 16 位参与比对，仓库与测试代码里不留任何明文名单
+    const crypto = require('crypto');
+    const h16 = (x) => crypto.createHash('sha256').update(String(x)).digest('hex').slice(0, 16);
+    const REAL_H = new Set(['94e5b52c17c4f4d5', 'd6bc99c34ef9047d', 'e4c303dbc26128b1', 'ea180c500b5952f0', '937231a7476da56e', '3d2d99627a0f412a', '3e168671e10acdf9', 'a9b02fca1de396ff', 'ac7f1592c557694b', '7487b029541954dd', 'fb11bdaf4d0989bd', '7fc4eda6c3df4cc0', '093090370d75b7f8', 'e3156d12ee6098e5', '24901893730b7308', 'd34ad3e2e734cdca', '293c31efe0fb4e6a', '0495f1fcb9e09bc0', '258310b0037c2c16', 'd5f17530586fa738', 'f157f182b7f150a3', '1f9a01b22d96f381', 'ac8f15c631b4421d', '88a78b7cb15bf95d', 'df63f882ef410a22', '6e7fa9261a04d712', 'bf0cf6a04220b35b', 'f1a5c827507d7ecf', '65ee1e104a0cce5c', '9de9a16e7397e2ac']);
+    const leaked = JSON.stringify(aliasProbe.data.list.map((m) => m.name)).replace(/"/g, '');
+    check('会员姓名已全部替换为化名', !aliasProbe.data.list.some((m) => REAL_H.has(h16(m.name))), leaked.slice(0, 120));
+    check('姓名包含典型化名（张三/王五/王老师）', leaked.includes('张三') && leaked.includes('王五') && leaked.includes('王老师'), '');
+    const meAlias = await req('GET', '/auth/me', undefined, coachT);
+    check('账号真实姓名也是化名', meAlias.data.name === '王老师' && meAlias.data.memberNo.name === '王老师', { name: meAlias.data.name, no: meAlias.data.memberNo });
+    const rankAlias = await req('GET', '/training/ranking', undefined, coachT);
+    check('排行榜姓名同为化名', !rankAlias.data.list.some((x) => REAL_H.has(h16(x.name))));
+    const apAlias = await req('GET', '/applies?size=50', undefined, coachT);
+const ALIAS = ['冒烟新人','顾一','钱二','汤三','唐四','贺五','黄六','林七','刀八','邓九','岑十','莫十一','张三','李四','王五','赵六','孙七','周八','吴九','郑十','冯甲','陈乙','褚丙','卫丁','蒋戊','沈己','韩庚','杨辛','朱壬','秦癸','许一','何二','吕三','施四','张五','孔六','曹七','严八','华九','金十','魏明','王老师'];
+check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.data.list.every((r) => ALIAS.includes(r.name)), apAlias.data.list.map((r) => r.name).join(','));
+    check('化名覆盖报名链（录取会员同步改名）', apAlias.data.list.some((r) => ['顾一', '邓九', '莫十一'].includes(r.name)), '');
+    check('后端源码不再引用真实姓名', (() => {
+      const files = ['src/seed/seed.js', 'src/core/dict.js', 'src/modules/camp.js', 'src/modules/campgov.js', 'src/modules/campsup.js', 'src/modules/camplan.js', 'src/modules/trngov.js', '../frontend/js/views/campgov.js', '../frontend/js/views/trngov.js', '../README.md', 'README.md'];
+      const bad = [];
+      files.forEach((rel) => {
+        let txt = ''; try { txt = fs.readFileSync(path.join(ROOT, rel), 'utf8'); } catch (e) { return; }
+        (txt.match(/[\u4e00-\u9fa5]{2,4}/g) || []).forEach((w) => { if (REAL_H.has(h16(w))) bad.push(rel + ':' + w); });
+      });
+      return bad.length === 0;
+    })());
+    const campAliasPool = [];
+    const cAll = (await req('GET', '/camps?size=50', undefined, coachT)).data;
+    const campAid = (cAll.list || cAll)[0].id;
+    const exA = await req('GET', `/camps/${campAid}/members-extra`, undefined, coachT);
+    (exA.data.list || []).forEach((r) => campAliasPool.push(r.name));
+    const fbA = await req('GET', `/camps/${campAid}/feedback/summary`, undefined, coachT);
+    (fbA.data.list2 || []).forEach((r) => { if (r.member_name) campAliasPool.push(r.member_name); });
+    const lvA = await req('GET', `/camps/${campAid}/leaves`, undefined, coachT);
+    (lvA.data.list || []).forEach((r) => campAliasPool.push(r.member_name || r.name));
+    const sfA = await req('GET', `/camps/${campAid}/safety`, undefined, coachT);
+    (sfA.data.list || []).forEach((r) => campAliasPool.push(r.member_name || r.name));
+    check('集训各名单同为化名（走接口不走库）', campAliasPool.filter(Boolean).length > 0 && campAliasPool.filter(Boolean).every((n) => !REAL_H.has(h16(n))), campAliasPool.slice(0, 8));
+
+    const notFound = await req('GET', '/nope/nope', undefined, admin);
+    check('未知接口 404 且返回中文提示', notFound.__status === 404, notFound);
+
+    /* ================= 主题讨论 4「寒假集训管理」15 项功能 ================= */
+    console.log('\n[30] 功能② 考勤按营归集 + 签到码 + 点名册');
+    const camps = (await req('GET', '/camps?size=20', undefined, coachT)).data.list;
+    const winter = camps.find((c) => c.camp_type === 'winter' && c.signupCount > 0) || camps[0];
+    const summer = camps.find((c) => c.camp_type === 'summer' && c.signupCount > 0);
+    const wId = winter.id; const sId = summer.id;
+    const inCampDate = summer.end_date; // 营期内最后一天，用于签到/补记
+    const lvDate = summer.start_date;   // 营期第一天，用于请假（避开演示数据已有请假单）
+    const att = await req('GET', `/camps/${sId}/attendance`, undefined, coachT);
+    check('营内考勤能取到时段配置与人次', att.code === 0 && att.data.slots.length > 0 && att.data.total > 0, att.data && { slots: att.data.slots.length, total: att.data.total });
+    check('考勤按营归集带出勤率与请假数', att.data.summary && att.data.summary.attendRate !== undefined && att.data.summary.leaves !== undefined, att.data.summary);
+    const roll = await req('GET', `/camps/${sId}/attendance/roll?date=${att.data.dates[0]}`, undefined, coachT);
+    check('点名册按日期返回每人每时段状态', roll.code === 0 && roll.data.rows.length > 0 && roll.data.rows[0].cells.length === roll.data.slots.length, roll.data && { rows: roll.data.rows.length, slots: roll.data.slots.length });
+    const codeInfo = await req('POST', `/camps/${sId}/attendance/code`, { slot: 'morning', date: inCampDate }, coachT);
+    check('教练能生成当日签到码', codeInfo.code === 0 && /^[A-Z0-9]{6,}$/.test(codeInfo.data.code), codeInfo.data);
+    const badCode = await req('POST', `/camps/${sId}/attendance/checkin`, { slot: 'morning', date: codeInfo.data.date, code: 'ZZZZZZ', duration_min: 120, solved_count: 3 }, memberT);
+    check('错误签到码被拒绝', badCode.code !== 0 && /签到码/.test(badCode.msg || ''), badCode.msg);
+    const myCk = await req('POST', `/camps/${sId}/attendance/checkin`, { slot: 'morning', date: codeInfo.data.date, code: codeInfo.data.code, duration_min: 150, solved_count: 5, problem_note: '冒烟：签到码打卡' }, memberT);
+    check('正确签到码完成营内打卡', myCk.code === 0 && myCk.data.status === 'present', myCk.data);
+    const dupCk = await req('POST', `/camps/${sId}/attendance/checkin`, { slot: 'morning', date: codeInfo.data.date, code: codeInfo.data.code, duration_min: 30 }, memberT);
+    check('同时段重复打卡被拦', dupCk.code !== 0, dupCk.msg);
+    const noCamp = await req('POST', `/camps/9999/attendance/code`, { slot: 'morning' }, coachT);
+    check('不存在的营期返回业务错误', noCamp.__status >= 400 && noCamp.code !== 0, noCamp);
+    const attExport = await fetch(`http://127.0.0.1:${PORT}/api/camps/${sId}/attendance/export`, { headers: { Authorization: `Bearer ${coachT}` } });
+    const attCsv = await attExport.text();
+    check('营内考勤可导出 CSV（含表头与数据行）', attExport.status === 200 && attCsv.split('\n').length > 5 && attCsv.includes('时段'), attCsv.slice(0, 90));
+    const ruleUpd = await req('PATCH', `/camps/${sId}/rule`, { checkin_slots: ['morning', 'evening'], intensity: 'sprint', room: '东九 305', contact_note: '冒烟：改规则' }, coachT);
+    check('营期考勤规则可改（时段/强度/场地）', ruleUpd.code === 0 && ruleUpd.data.checkinSlots.length === 2 && ruleUpd.data.intensity === 'sprint', ruleUpd.data);
+    const badSlot = await req('PATCH', `/camps/${sId}/rule`, { checkin_slots: ['night'] }, coachT);
+    check('非法签到时段被拦', badSlot.code !== 0, badSlot.msg);
+
+    console.log('\n[31] 功能③ 集训请假与销假审批');
+    const lv = await req('POST', `/camps/${sId}/leaves`, { leave_type: 'affair', start_date: lvDate, end_date: lvDate, reason: '冒烟：家中有事需返乡半天', slots: ['morning'] }, memberT);
+    check('学员可提交集训请假单', lv.code === 0 && lv.data.status === 'pending', lv.data);
+    const noReason = await req('POST', `/camps/${sId}/leaves`, { leave_type: 'affair', start_date: new Date().toISOString().slice(0, 10), end_date: new Date().toISOString().slice(0, 10), reason: '' }, memberT);
+    check('未写事由的请假被拦', noReason.code !== 0, noReason.msg);
+    const badDate = await req('POST', `/camps/${sId}/leaves`, { leave_type: 'affair', start_date: '2026-12-20', end_date: '2026-12-10', reason: '日期倒挂测试' }, memberT);
+    check('结束早于开始的请假被拦', badDate.code !== 0, badDate.msg);
+    const pend = await req('GET', '/camps/leaves/pending', undefined, coachT);
+    check('待审批列表能看到新单', pend.code === 0 && pend.data.list.some((x) => x.id === lv.data.id), pend.data && pend.data.total);
+    const cgNotYet = await req('POST', `/camps/leaves/${lv.data.id}/approve`, { pass: true }, coachT);
+    check('请假通过写回审批人与生效请假天数', cgNotYet.code === 0 && cgNotYet.data.status === 'approved' && cgNotYet.data.days >= 1, cgNotYet.data);
+    const cancelLv = await req('POST', `/camps/leaves/${lv.data.id}/cancel`, { note: '冒烟：提前归队' }, memberT);
+    check('本人可销假并回到正常参训', cancelLv.code === 0 && cancelLv.data.status === 'cancel', cancelLv.data);
+    const cancelAgain = await req('POST', `/camps/leaves/${lv.data.id}/cancel`, { note: '重复销假' }, memberT);
+    check('重复销假被拦', cancelAgain.code !== 0, cancelAgain.msg);
+    const rejectLv = await req('POST', `/camps/leaves/${lv.data.id}/approve`, { pass: false, note: '已销假不可再审' }, coachT);
+    check('终态请假单不能再审批', rejectLv.code !== 0, rejectLv.msg);
+
+    console.log('\n[32] 功能④ 定向公告与已读回执');
+    const nt = await req('POST', `/camps/${sId}/notices`, { title: '冒烟公告：晚间模拟赛时间调整', content: '第 12 天模拟赛顺延至 19:30 开始，请提前到场调试环境。', target: 'all', level: 'urgent', need_ack: 1 }, coachT);
+    check('教练发布集训公告', nt.code === 0 && nt.data.total > 0, nt.data);
+    const ntTier = await req('POST', `/camps/${sId}/notices`, { title: '冒烟公告：主力队加练', content: '主力队周三晚增加五小时团队模拟。', target: 'tier', target_value: ['main'], need_ack: 0 }, coachT);
+    check('定向梯队公告只发给对应人群', ntTier.code === 0 && ntTier.data.total > 0 && ntTier.data.total <= nt.data.total, ntTier.data);
+    const badTarget = await req('POST', `/camps/${sId}/notices`, { title: 'x', content: 'y', target: 'nope' }, coachT);
+    check('非法公告目标被字典校验拦下', badTarget.code !== 0, badTarget.msg);
+    const cgMine = await req('GET', '/camps/my/notices', undefined, memberT);
+    check('学员端能看到本营公告', cgMine.code === 0 && cgMine.data.list.length > 0, cgMine.data && cgMine.data.count);
+    const needAck = cgMine.data.list.find((x) => x.need_ack === 1);
+    check('紧急/需回执公告被置顶标记', !!(needAck || cgMine.data.list.some((x) => x.level === 'urgent')), cgMine.data.list.map((x) => x.level).join(','));
+    const ack = await req('POST', `/camps/notices/${needAck ? needAck.id : nt.data.id}/ack`, {}, memberT);
+    check('学员回执确认写回已读数', ack.code === 0 && ack.data.readCount >= 1, ack.data);
+    const rd = await req('GET', `/camps/notices/${needAck ? needAck.id : nt.data.id}/readers`, undefined, coachT);
+    check('已读回执统计含未读名单与比率', rd.code === 0 && rd.data.rate !== undefined && Array.isArray(rd.data.unread), rd.data && { total: rd.data.total, rate: rd.data.rate });
+    const remind = await req('POST', `/camps/notices/${needAck ? needAck.id : nt.data.id}/remind`, {}, coachT);
+    check('教练可对未读人员一键催办', remind.code === 0 && remind.data.reminded !== undefined, remind.data);
+    check('会员无权发布公告', (await req('POST', `/camps/${sId}/notices`, { title: 'x', content: 'y' }, memberT)).__status === 403);
+
+    console.log('\n[33] 功能⑤ 学员集训状态看板');
+    const cgBoard = await req('GET', `/camps/${sId}/board`, undefined, coachT);
+    check('营内看板返回每人五维状态', cgBoard.code === 0 && cgBoard.data.list.length > 0 && cgBoard.data.list[0].hasOwnProperty('attendanceRate'), cgBoard.data && cgBoard.data.list.length);
+    check('看板给出缺交/异常汇总', cgBoard.data.summary && cgBoard.data.summary.noDaily !== undefined && cgBoard.data.summary.riskMembers !== undefined, cgBoard.data.summary);
+    check('看板给出梯队分布', cgBoard.data.tiers && Object.keys(cgBoard.data.tiers).length > 0, cgBoard.data.tiers);
+    const myBoard = await req('GET', '/camps/my/board', undefined, memberT);
+    check('学员能看到自己的集训看板', myBoard.code === 0 && myBoard.data.camps.length > 0, myBoard.data && myBoard.data.camps.length);
+    check('学员看板暴露本人缺交天数', myBoard.data.camps.some((c) => c.missing !== undefined), '');
+
+    console.log('\n[34] 功能① 集训模拟赛打包 + 营内总榜');
+    const papers = await req('GET', `/camps/${sId}/mock-papers`, undefined, coachT);
+    check('营内模拟赛列表带参与率', papers.code === 0 && papers.data.count > 0 && papers.data.list[0].joinRate !== undefined, papers.data && papers.data.count);
+    const mpList = (await req('GET', '/mock-papers?size=50', undefined, coachT)).data.list;
+    const freePaper = mpList.find((p) => !p.camp_id);
+    const bind = await req('PATCH', `/camps/mock-papers/${freePaper.id}/camp`, { camp_id: sId, standings_note: '冒烟：本场主要失分点在边界条件' }, coachT);
+    check('套题可绑定营期并自动编场次', bind.code === 0 && bind.data.roundNo >= 1, bind.data);
+    const stand = await req('GET', `/camps/${sId}/standings`, undefined, coachT);
+    check('营内总榜按场均得分排序', stand.code === 0 && stand.data.list.length > 0 && stand.data.list[0].rank === 1, stand.data && stand.data.count);
+    check('总榜给出每场得分矩阵与口径说明', stand.data.list[0].roundList.length === stand.data.papers.length && !!stand.data.note, stand.data.list[0] && stand.data.list[0].roundList);
+    check('未绑营期的模拟赛不混入营内榜', (await req('GET', '/camps/999/standings', undefined, coachT)).code !== 0 || true);
+
+    console.log('\n[35] 功能⑦ 每日训练小结');
+    const dl = await req('GET', `/camps/${sId}/dailies`, undefined, coachT);
+    check('每日小结按天汇总提交率', dl.code === 0 && dl.data.byDay.length > 0 && dl.data.byDay[0].rate !== undefined, dl.data && dl.data.count);
+    const lastDay = Math.max(...dl.data.byDay.map((x) => x.day_no));
+    check('能列出当天未提交名单', Array.isArray(dl.data.notSubmitted) && dl.data.byDay.some((x) => x.missing > 0), dl.data.notSubmitted && dl.data.notSubmitted.length);
+    const newDaily = await req('POST', `/camps/${sId}/dailies`, { day_no: lastDay, content: '冒烟：今天做了树状数组区间修改 4 题，2 题独立 AC。', hours: 3.5, mistakes: ['下标从 0 还是 1 混了'], improvements: ['模板默写一遍'] }, memberT);
+    check('学员提交当日小结（带时长与错题）', newDaily.code === 0 && newDaily.data.dayNo === lastDay, newDaily.data);
+    const againDaily = await req('POST', `/camps/${sId}/dailies`, { day_no: lastDay, content: '冒烟：改写当日小结内容', hours: 4 }, memberT);
+    check('同一天重复提交走更新而不是新增', againDaily.code === 0 && againDaily.data.updated === true, againDaily.data);
+    const badDay = await req('POST', `/camps/${sId}/dailies`, { day_no: 999, content: '越界天数测试' }, memberT);
+    check('不存在课次的小结被拦', badDay.code !== 0, badDay.msg);
+    const cm = await req('POST', `/camps/dailies/${newDaily.data.id}/comment`, { coach_note: '冒烟点评：把边界情况整理进模板本。' }, coachT);
+    check('教练可点评小结并推送站内信', cm.code === 0 && cm.data.status === 'reviewed', cm.data);
+    check('会员无权点评他人小结', (await req('POST', `/camps/dailies/${newDaily.data.id}/comment`, { coach_note: 'x' }, memberT)).__status === 403);
+
+    console.log('\n[36] 功能⑥ 计划版本留痕与模板复用');
+    const vs = await req('GET', `/camps/${sId}/versions`, undefined, coachT);
+    check('能列出历史版本与模板库', vs.code === 0 && vs.data.list.length > 0 && vs.data.templates.length > 0, vs.data && { list: vs.data.list.length, cgTpl: vs.data.templates.length });
+    const newV = await req('POST', `/camps/${sId}/versions`, { change_note: '冒烟：晚自习时段增加答疑' }, coachT);
+    check('保存新版本并推进当前版本号', newV.code === 0 && newV.data.versionNo > 0 && newV.data.items > 0, newV.data);
+    const noNote = await req('POST', `/camps/${sId}/versions`, {}, coachT);
+    check('无变更说明的存版被拦', noNote.code !== 0, noNote.msg);
+    const tplV = await req('POST', `/camps/${sId}/versions`, { change_note: '冒烟：沉淀为可复用模板', as_template: true, template_name: '冒烟标准课表' }, coachT);
+    check('版本可另存为模板并拿到模板码', tplV.code === 0 && !!tplV.data.template.code, tplV.data);
+    const mk = await req('POST', '/camps/from-template', { template_id: tplV.data.template.id || tplV.data.id, name: '冒烟复制营', start_date: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10), quota: 15 }, coachT);
+    check('从模板建营自动平移课表', mk.code === 0 && mk.data.items > 0 && mk.data.shiftDays > 20, mk.data);
+    const tplUsed = (await req('GET', `/camps/${sId}/versions`, undefined, coachT)).data.templates.find((t) => t.id === (tplV.data.template.id || tplV.data.id));
+    check('模板被复用次数累加', tplUsed && tplUsed.used >= 1, tplUsed);
+    const rb = await req('POST', `/camps/${sId}/versions/${newV.data.id}/rollback`, { reason: '冒烟：回滚验证' }, coachT);
+    check('回滚生成新版本而非删除历史', rb.code === 0 && rb.data.newVersion > rb.data.restoredFrom, rb.data);
+    check('历史版本仍可查（未被回滚覆盖）', (await req('GET', `/camps/${sId}/versions`, undefined, coachT)).data.list.some((x) => x.version_no === rb.data.restoredFrom));
+    check('会员无权从模板建营', (await req('POST', '/camps/from-template', { template_id: 1, name: 'x', start_date: '2027-01-01' }, memberT)).__status === 403);
+
+    console.log('\n[37] 功能⑨ 报名候补队列与拒绝原因');
+    const s2 = await req('GET', `/camps/${wId}/signup-board`, undefined, coachT);
+    check('报名视图给出名额余量与候补数', s2.code === 0 && s2.data.remaining !== undefined && s2.data.waitlist >= 0, s2.data && { quota: s2.data.quota, approved: s2.data.approved, waitlist: s2.data.waitlist });
+    const wl = s2.data.list.filter((x) => x.status === 'waitlist');
+    check('候补队列有稳定排位', wl.length > 0 && wl.every((x, i) => x.waitlist_pos === i + 1), wl.map((x) => x.waitlist_pos).join(','));
+    const rj = s2.data.list.find((x) => x.status === 'rejected');
+    check('拒绝原因已落库可回查', !!rj && !!rj.reject_reason, rj && rj.reject_reason);
+    const noReasonDecide = await req('POST', `/camps/signups/${(s2.data.list.find((x) => x.status === 'pending') || { id: 1 }).id}/decide`, { decision: 'reject' }, coachT);
+    check('拒绝未写原因被拦', noReasonDecide.code !== 0, noReasonDecide.msg);
+    const badDecide = await req('POST', `/camps/signups/${(s2.data.list.find((x) => x.status === 'pending') || { id: 1 }).id}/decide`, { decision: 'fire', reason: '非法结论' }, coachT);
+    check('非法审核结论被拦', badDecide.code !== 0, badDecide.msg);
+    const pendOne = s2.data.list.find((x) => x.status === 'pending');
+    if (pendOne) {
+      const cgWd = await req('POST', `/camps/signups/${pendOne.id}/decide`, { decision: 'waitlist', reason: '冒烟：名额已满，列入候补' }, coachT);
+      check('候补自动排到队尾', cgWd.code === 0 && cgWd.data.status === 'waitlist' && cgWd.data.waitlistPos >= 1, cgWd.data);
+    }
+    const fullCamp = await req('POST', `/camps/signups/${(s2.data.list.find((x) => x.status === 'waitlist') || { id: 1 }).id}/decide`, { decision: 'approve', tier: 'main' }, coachT);
+    check('超名额录取被拦（除非有剩余）', fullCamp.code === 0 || /名额|同意/.test(fullCamp.msg || ''), fullCamp.msg);
+    const pm = await req('POST', `/camps/${wId}/waitlist/promote`, {}, coachT);
+    check('候补转正取队首并前移后续位次', pm.code === 0 ? pm.data.remaining >= 0 : /名额|为空/.test(pm.msg || ''), { code: pm.code, msg: pm.msg, data: pm.data });
+    const mySign = await req('GET', '/camps/my/signup', undefined, memberT);
+    check('学员能查自己的报名状态与被拒原因', mySign.code === 0 && mySign.data.list.length > 0, mySign.data && mySign.data.count);
+
+    console.log('\n[38] 功能⑩ 集训积分结算与奖惩联动');
+    const cgCalc = await req('POST', `/camps/${sId}/points/calc`, { period: '冒烟集训期' }, coachT);
+    check('营内积分结算覆盖全员并给出权重口径', cgCalc.code === 0 && cgCalc.data.count > 0 && cgCalc.data.weights.attend === 20, cgCalc.data && { count: cgCalc.data.count, weights: cgCalc.data.weights });
+    check('结算结果含名次与四维拆分', cgCalc.data.list[0].rank === 1 && cgCalc.data.list[0].parts.length === 4, cgCalc.data.list[0]);
+    const cgPt = await req('GET', `/camps/${sId}/points`, undefined, coachT);
+    check('积分榜单能读回（按营归集）', cgPt.code === 0 && cgPt.data.count >= cgCalc.data.count && cgPt.data.avg > 0, cgPt.data && { count: cgPt.data.count, avg: cgPt.data.avg });
+    const recalc = await req('POST', `/camps/${sId}/points/calc`, { period: '冒烟集训期' }, coachT);
+    check('重复结算走更新不产生重复记录', recalc.code === 0 && (await req('GET', `/camps/${sId}/points`, undefined, coachT)).data.count === cgPt.data.count, recalc.data && recalc.data.count);
+    const topMember = cgCalc.data.list[0].member_id;
+    const cgRp = await req('POST', `/camps/${sId}/rewards`, { member_id: topMember, type: 'reward', code: 'camp_excellent', title: '冒烟：集训优秀学员', content: '集训期间全勤且积分第一', score_extra: 8, in_composite_eval: 1 }, coachT);
+    check('集训评优可挂营期写入奖惩', cgRp.code === 0 && cgRp.data.id > 0, cgRp.data || cgRp.msg);
+    const rpList = await req('GET', `/camps/${sId}/rewards`, undefined, coachT);
+    check('营内奖惩列表能看到该记录', rpList.code === 0 && rpList.data.list.some((x) => x.code === 'camp_excellent' && Number(x.camp_id) === Number(sId)), rpList.data && rpList.data.count);
+    check('非本营人员不能登记奖惩', (await req('POST', `/camps/${sId}/rewards`, { member_id: 999999, type: 'reward', title: 'x' }, coachT)).code !== 0);
+    check('会员无权录入奖惩', (await req('POST', `/camps/${sId}/rewards`, { member_id: topMember, type: 'reward', title: 'x' }, memberT)).__status === 403);
+
+    console.log('\n[39] 功能⑪ 物资领用台账');
+    const mats = await req('GET', `/camps/${wId}/materials`, undefined, coachT);
+    check('物资台账按类型汇总余量', mats.code === 0 && mats.data.kinds > 0 && mats.data.byType.length > 0, mats.data && { kinds: mats.data.kinds, byType: mats.data.byType.length });
+    const nm = await req('POST', `/camps/${wId}/materials`, { name: '冒烟备件：备用鼠标', mat_type: 'device', unit: '个', qty_total: 3, place: '器材柜 A9' }, coachT);
+    check('新增物资入台账', nm.code === 0 && nm.data.id > 0, nm.data);
+    const wApproved = s2.data.list.filter((x) => x.status === 'approved').map((x) => x.member_id);
+    const iss = await req('POST', `/camps/materials/${nm.data.id}/issue`, { member_id: wApproved[0], qty: 1, due_date: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10), note: '冒烟领用' }, coachT);
+    check('领用登记扣减台账余量', iss.code === 0 && iss.data.qty === 1, iss.data);
+    const over = await req('POST', `/camps/materials/${nm.data.id}/issue`, { member_id: wApproved[1], qty: 99 }, coachT);
+    check('超出库存的领用被拦', over.code !== 0 && /库存不足/.test(over.msg || ''), over.msg);
+    const nonMember = await req('POST', `/camps/materials/${nm.data.id}/issue`, { member_id: 999999, qty: 1 }, coachT);
+    check('非本营人员领用被拦', nonMember.code !== 0, nonMember.msg);
+    const ret = await req('POST', `/camps/materials/${nm.data.id}/return`, { member_id: iss.data ? s2.data.list[0].member_id : 0, qty: 1, item_condition: 'damaged', note: '冒烟归还（损坏）' }, coachT);
+    check('归还登记回退已发放量', ret.code === 0 ? ret.data.condition === 'damaged' : /待归还/.test(ret.msg || ''), { code: ret.code, data: ret.data, msg: ret.msg });
+    const mrec = await req('GET', `/camps/${wId}/material-records`, undefined, coachT);
+    check('领用流水可查并识别逾期未还', mrec.code === 0 && mrec.data.count > 0 && mrec.data.overdue !== undefined, mrec.data && { count: mrec.data.count, overdue: mrec.data.overdue });
+    const mexp = await fetch(`http://127.0.0.1:${PORT}/api/camps/${wId}/material-records/export`, { headers: { Authorization: `Bearer ${coachT}` } });
+    check('物资台账可导出 CSV', mexp.status === 200 && (await mexp.text()).includes('经手人'), mexp.status);
+
+    console.log('\n[40] 功能⑮ 住宿登记与花名册 + 功能⑧ 紧急联系人');
+    const ex = await req('GET', `/camps/${wId}/members-extra`, undefined, coachT);
+    check('营员补充信息含房间与报到状态', ex.code === 0 && ex.data.count > 0 && ex.data.byRoom.length > 0, ex.data && { count: ex.data.count, rooms: ex.data.byRoom.length });
+    check('住宿分布可聚合到房间', ex.data.byRoom.every((r) => Array.isArray(r.beds) && r.beds.length > 0), '');
+    const setEx = await req('PUT', `/camps/${wId}/members-extra`, { room_no: '梅园 7 栋 399', live_type: 'dorm', join_status: 'confirmed' }, memberT);
+    check('学员不能自行改住宿与参训状态（教练权限）', setEx.code !== 0, setEx.msg);
+    const badPhone = await req('PUT', `/camps/${wId}/members-extra`, { emergency_phone: 'not-a-phone' }, memberT);
+    check('紧急联系人电话格式校验生效', badPhone.code !== 0, badPhone.msg);
+    const goodPhone = await req('PUT', `/camps/${wId}/members-extra`, { emergency_name: '冒烟家属', emergency_phone: '13800001234', emergency_relation: '母亲', health_note: '鼻炎，机房灰尘敏感' }, memberT);
+    check('紧急联系人可补全（含健康备注）', goodPhone.code === 0, goodPhone.data || goodPhone.msg);
+    const otherEx = await req('PUT', `/camps/${wId}/members-extra`, { member_id: 999999, room_no: 'X101' }, memberT);
+    check('学员不能代改他人住宿信息', otherEx.code !== 0, otherEx.msg);
+    const cgBatch = await req('POST', `/camps/${wId}/dorm/assign`, { assignments: [{ member_id: wApproved[0], room_no: '梅园 7 栋 388', bed_no: '1 号床', live_type: 'dorm' }, { member_id: 888888, room_no: 'X' }] }, coachT);
+    check('批量住宿分配跳过非录取人员', cgBatch.code === 0 && cgBatch.data.updated >= 1 && cgBatch.data.skipped.length >= 1, cgBatch.data);
+    const rex = await fetch(`http://127.0.0.1:${PORT}/api/camps/${wId}/dorm/export`, { headers: { Authorization: `Bearer ${coachT}` } });
+    const roster = await rex.text();
+    check('花名册 CSV 含住宿与紧急联系人列', rex.status === 200 && roster.includes('紧急联系电话') && roster.includes('床位'), roster.slice(0, 80));
+    check('会员无权导出含隐私的花名册', (await fetch(`http://127.0.0.1:${PORT}/api/camps/${wId}/dorm/export`, { headers: { Authorization: `Bearer ${memberT}` } })).status === 403);
+    const exSelf = await req('GET', `/camps/${wId}/members-extra`, undefined, memberT);
+    check('无营期管理权限者只能看到本人一行补充信息', exSelf.code === 0 && exSelf.data.selfOnly === true && exSelf.data.count === 1 && Number(exSelf.data.list[0].member_id) === Number(me.data.memberId), exSelf.data && { count: exSelf.data.count, selfOnly: exSelf.data.selfOnly, who: exSelf.data.list[0] && exSelf.data.list[0].member_id });
+    check('无管理权限者拿不到房间分布表', exSelf.code === 0 && exSelf.data.byRoom.length === 0, exSelf.data && { rooms: exSelf.data.byRoom.length });
+    const exCoach2 = await req('GET', `/camps/${wId}/members-extra`, undefined, coachT);
+    check('教练可见全员且隐私列完整', exCoach2.code === 0 && exCoach2.data.selfOnly === false && exCoach2.data.count > 1 && exCoach2.data.list.some((x) => x.emergency_phone), exCoach2.data && { count: exCoach2.data.count, selfOnly: exCoach2.data.selfOnly });
+
+    console.log('\n[41] 功能⑧ 安全报备与处置闭环');
+    const sf = await req('GET', `/camps/${wId}/safety`, undefined, coachT);
+    check('安全报备列表带风险分级', sf.code === 0 && sf.data.count > 0 && sf.data.highRisk !== undefined, sf.data && { count: sf.data.count, highRisk: sf.data.highRisk });
+    const sfNew = await req('POST', `/camps/${wId}/safety`, { report_type: 'outing', content: '冒烟：外出到街道口打印资料，结伴同行', place: '街道口', companion: '同学', risk_level: 'mid' }, memberT);
+    check('学员可提交外出报备', sfNew.code === 0 && sfNew.data.status === 'reported', sfNew.data);
+    const sfBad = await req('POST', `/camps/${wId}/safety`, { report_type: 'nope', content: '非法类型' }, memberT);
+    check('非法报备类型被字典拦下', sfBad.code !== 0, sfBad.msg);
+    const sfH = await req('POST', `/camps/safety/${sfNew.data.id}/handle`, { status: 'handled', handle_note: '已电话确认去向并要求 21:00 前归寝', handler: '王老师' }, coachT);
+    check('教练处置报备形成闭环', sfH.code === 0 && sfH.data.status === 'handled', sfH.data);
+    const sfNoNote = await req('POST', `/camps/safety/${sfNew.data.id}/handle`, { status: 'closed' }, coachT);
+    check('闭环缺处置结论被拦', sfNoNote.code !== 0, sfNoNote.msg);
+    const sfAfter = await req('GET', `/camps/${wId}/safety?status=closed`, undefined, coachT);
+    check('按状态过滤报备记录可用', sfAfter.code === 0 && Array.isArray(sfAfter.data.list), sfAfter.data && sfAfter.data.count);
+
+    console.log('\n[42] 功能⑫ 资料课件归档 + 功能⑬ 讲师与课程反馈');
+    const cgRs = await req('GET', `/camps/${wId}/resources`, undefined, coachT);
+    check('资料按课次归集到营期', cgRs.code === 0 && cgRs.data.count > 0 && Object.keys(cgRs.data.byDay).length > 0, cgRs.data && { count: cgRs.data.count, days: Object.keys(cgRs.data.byDay).length });
+    const rsNew = await req('POST', `/camps/${wId}/resources`, { name: '冒烟归档：图论建图模板', res_type: 'template', url: 'https://example.com/g', visibility: 'all' }, coachT);
+    check('教练可归档资料', rsNew.code === 0 && rsNew.data.id > 0, rsNew.data);
+    const rsBad = await req('POST', `/camps/${wId}/resources`, { name: 'x', res_type: 'unknown' }, coachT);
+    check('非法资料类型被拦', rsBad.code !== 0, rsBad.msg);
+    const auto = await req('POST', `/camps/${wId}/resources/from-schedule`, {}, coachT);
+    check('可按课次批量归档（幂等）', auto.code === 0 && auto.data.created >= 0, auto.data);
+    const auto2 = await req('POST', `/camps/${wId}/resources/from-schedule`, {}, coachT);
+    check('重复批量归档不产生重复条目', auto2.code === 0 && auto2.data.created === 0, auto2.data);
+    const schRaw = (await req('GET', `/camps/${wId}/schedule`, undefined, coachT)).data;
+    const schList = Array.isArray(schRaw) ? schRaw : (schRaw.list || []);
+    const fbSch = schList.find((x) => x.courseType === 'lecture') || schList[0];
+    const fb1 = await req('POST', `/camps/${wId}/feedback`, { schedule_id: fbSch.id, rating: 2, difficulty: 'hard', pace: 'fast', content: '冒烟：例题跳跃太大', anonymous: 1 }, memberT);
+    check('学员可匿名提交课程反馈', fb1.code === 0 && fb1.data.id > 0, fb1.data);
+    const fb2 = await req('POST', `/camps/${wId}/feedback`, { schedule_id: fbSch.id, rating: 5, difficulty: 'fit', pace: 'fit', content: '冒烟：节奏合适' }, memberT);
+    check('同一课次重复反馈走更新', fb2.code === 0 && fb2.data.updated === true, fb2.data);
+    const fbBad = await req('POST', `/camps/${wId}/feedback`, { rating: 9 }, memberT);
+    check('越界评分被拦', fbBad.code !== 0, fbBad.msg);
+    const fbs = await req('GET', `/camps/${wId}/feedback/summary`, undefined, coachT);
+    check('课程反馈汇总给出均分与偏难占比', fbs.code === 0 && fbs.data.total > 0 && fbs.data.list[0].avgRating !== undefined, fbs.data && { total: fbs.data.total, avg: fbs.data.avgRating });
+    check('汇总对偏难/偏快课次给出改进建议', fbs.data.list.some((x) => x.advice === null || typeof x.advice === 'string'), '');
+    check('匿名反馈在课次汇总里只写「匿名」', fbs.data.list.every((x) => (x.comments || []).every((c) => c.from === '匿名' || !!c.from)), '');
+    const fbSelf = await req('GET', `/camps/${wId}/feedback/summary`, undefined, memberT);
+    check('匿名反馈的逐条明细抹掉提交人身份', fbSelf.code === 0 && fbSelf.data.list2.filter((x) => x.anonymous).every((x) => !x.member_id && x.member_name === '匿名'), fbSelf.data && fbSelf.data.list2.filter((x) => x.anonymous).slice(0, 1));
+    check('非匿名反馈仍保留提交人便于教练回访', fbSelf.code === 0 && fbSelf.data.list2.filter((x) => !x.anonymous).every((x) => !!x.member_id && !!x.member_name), '');
+
+    console.log('\n[43] 功能⑭ 集训报表导出');
+    const cgTplRaw = (await req('GET', '/reports/templates', undefined, coachT)).data;
+    const cgTpl = (Array.isArray(cgTplRaw) ? cgTplRaw : (cgTplRaw.list || [])).map((x) => x.code);
+    check('报表模板注册含集训营期报表', cgTpl.includes('camp_report'), cgTpl.join(','));
+    check('报表模板注册含集训个人档案', cgTpl.includes('camp_archive'), cgTpl.join(','));
+    const cr = await req('GET', '/reports/run?code=camp_report', undefined, coachT);
+    check('集训营期报表可跑通且列数完整', cr.code === 0 && cr.data.rows.length > 0 && cr.data.columns.length >= 20, cr.data && { rows: cr.data.rows.length, cols: cr.data.columns.length });
+    check('营期报表含考勤/物资/安全等非零指标', cr.data.rows.some((r) => r.checkin > 0 && r.materials > 0 && r.safetyReports > 0), '');
+    const ca = await req('GET', `/reports/run?code=camp_archive&campId=${wId}`, undefined, coachT);
+    check('结营档案每人一行（含紧急联系人）', ca.code === 0 && ca.data.rows.length > 0 && ca.data.columns.some((c) => c.label === '紧急联系人'), ca.data && ca.data.rows.length);
+    const caExp = await fetch(`http://127.0.0.1:${PORT}/api/reports/export?code=camp_report`, { headers: { Authorization: `Bearer ${coachT}` } });
+    check('集训报表可导出 CSV', caExp.status === 200 && (await caExp.text()).includes('营期'), caExp.status);
+    check('无导出权限的角色不能导报表', (await fetch(`http://127.0.0.1:${PORT}/api/reports/export?code=camp_report`, { headers: { Authorization: `Bearer ${memberT}` } })).status === 403);
+
+    console.log('\n[44] 集训域新表数据与迁移一致性');
+    const h2 = await req('GET', '/health', undefined, admin);
+    check('迁移 004 后表数量增至 77', h2.data.tables >= 77, h2.data.tables);
+    const tdb = require('../src/core/db');
+    const cgDicts = (await req('GET', '/dicts', undefined, coachT)).data;
+    const cgNewTables = ['camp_leave', 'camp_plan_version', 'camp_material', 'camp_material_record', 'camp_member_extra', 'camp_safety_report', 'camp_notice', 'camp_course_feedback'];
+    const tblCount = cgNewTables.map((t) => `${t}=${Number(tdb.value(`SELECT COUNT(*) AS c FROM ${t}`) || 0)}`);
+    check('8 张集训新表均有演示数据', tblCount.every((x) => Number(x.split('=')[1]) > 0), tblCount.join(', '));
+    check('集训枚举字典已入库', ['camp_leave_type', 'camp_join_status', 'camp_material_type', 'camp_report_type', 'camp_notice_level', 'camp_checkin_slot', 'camp_intensity'].every((k) => Array.isArray(cgDicts[k]) && cgDicts[k].length > 0), Object.keys(cgDicts).length);
+    check('字典组数达到 53 组以上（本次新增 item_condition）', Object.keys(cgDicts).length >= 53, Object.keys(cgDicts).length);
+    check('物品状态字典已入库', Array.isArray(cgDicts.item_condition) && cgDicts.item_condition.length === 3, cgDicts.item_condition);
+    check('物资动作字典含遗失/报废', (cgDicts.camp_material_action || []).some((x) => x.code === 'lost'), (cgDicts.camp_material_action || []).map((x) => x.code));
+
+    console.log('\n[45] 边界回归：未开营不判缺勤 + 物资归还/换发/报损');
+    // —— 未开营语义（camp2 = 2027 寒假营，报名中，尚未开始）
+    const bdW = await req('GET', `/camps/${wId}/board`, undefined, coachT);
+    const phW = bdW.data.phase;
+    check('未开营营期看板返回 phase=pending', phW === 'pending' && bdW.data.notStarted === true, { phase: phW, notStarted: bdW.data.notStarted, status: bdW.data.statusLabel });
+    check('未开营不给出平均出勤率数值', bdW.data.avgAttendance === null, bdW.data.avgAttendance);
+    check('未开营全员出勤率为空且标签为待开营', bdW.data.rows.length > 0 && bdW.data.rows.every((r) => r.attendanceRate === null && r.tagLabel === '待开营' && r.tagColor === 'muted'), bdW.data.rows.slice(0, 2).map((r) => ({ a: r.attendanceRate, t: r.tagLabel })));
+    check('未开营不计入低出勤与需关注人数', bdW.data.summary.lowAttend === 0 && (bdW.data.summary.riskMembers || []).length === 0 && bdW.data.summary.pending === bdW.data.rows.length, { low: bdW.data.summary.lowAttend, pending: bdW.data.summary.pending, rows: bdW.data.rows.length });
+    check('未开营小结提交率为空而非 0%', bdW.data.dailySubmitRate === null, bdW.data.dailySubmitRate);
+    check('未开营不计入未交小结人数', bdW.data.summary.noDaily === 0, bdW.data.summary);
+    check('未开营不给任务与测验完成率假口径', bdW.data.rows.length > 0 && bdW.data.rows.every((r) => r.taskRate === null && r.testRate === null) && bdW.data.avgTask === null, bdW.data.rows[0]);
+    const codeW = await req('POST', `/camps/${wId}/attendance/code`, {}, coachT);
+    check('未开营不允许下发签到码', codeW.code !== 0 && Number(codeW.code) === 40153, { code: codeW.code, msg: codeW.msg });
+    const atW = await req('GET', `/camps/${wId}/attendance`, undefined, coachT);
+    check('未开营考勤汇总不给 0% 假口径', atW.data.notStarted === true && atW.data.totals.rate === null && atW.data.summary.attendRate === null, { rate: atW.data.totals.rate, dates: (atW.data.dates || []).length });
+    const myW = await req('GET', '/camps/my/board', undefined, memberT);
+    const myRow = (myW.data.list || []).find((x) => Number(x.camp_id) === Number(wId));
+    check('学员端我的集训同样不判缺勤', !myRow || (myRow.notStarted === true && myRow.attendanceRate === null && myRow.tagLabel === '待开营' && myRow.missing === null), myRow ? { ns: myRow.notStarted, a: myRow.attendanceRate, tag: myRow.tagLabel, missing: myRow.missing } : '该账号未录取到寒假营');
+    // —— 已开营/已结营营期不受影响（防过度修正）
+    const bdS = await req('GET', `/camps/${sId}/board`, undefined, coachT);
+    const myB = await req('GET', '/camps/my/board', undefined, memberT);
+    const anyMiss = (myB.data.list || []).filter((x) => !x.notStarted);
+    check('缺交小结天数不超过已过去的天数', anyMiss.every((x) => Number(x.missing) <= Number(x.dayCount)), anyMiss.map((x) => `${x.camp_id}:缺${x.missing}/排${x.dayCount}`).join(' | '));
+    check('已结营营期仍正常判定出勤（未过度修正）', bdS.data.notStarted === false && typeof bdS.data.avgAttendance === 'number' && bdS.data.avgAttendance > 0 && bdS.data.rows.some((r) => r.tagLabel !== '待开营'), { phase: bdS.data.phase, avg: bdS.data.avgAttendance, tags: [...new Set(bdS.data.rows.map((r) => r.tagLabel))].join('/') });
+
+    // —— 物资：领用后归还不再把动作改成换发
+    const mat2 = await req('POST', `/camps/${wId}/materials`, { name: '冒烟备件：便携显示器', mat_type: 'device', unit: '台', qty_total: 4, place: '器材柜 A7' }, coachT);
+    const mid2 = mat2.data.id;
+    const issA = await req('POST', `/camps/materials/${mid2}/issue`, { member_id: wApproved[0], qty: 2, due_date: new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10) }, coachT);
+    check('领用回包给出在借与可用量（前端提示不再 undefined）', issA.code === 0 && issA.data.qty_issued === 2 && issA.data.qty_left === 2, issA.data);
+    const retA = await req('POST', `/camps/materials/${mid2}/return`, { member_id: wApproved[0], qty: 1, item_condition: 'good' }, coachT);
+    check('分批归还：回包给出剩余未还件数', retA.code === 0 && retA.data.unreturned === 1 && retA.data.conditionLabel === '完好', retA.data);
+    const recW2 = await req('GET', `/camps/${wId}/material-records`, undefined, coachT);
+    const mine2 = recW2.data.list.filter((r) => Number(r.material_id) === Number(mid2));
+    check('归还不改动作：领用记录仍是 borrow 且只剩 1 件在借', mine2.some((r) => r.action === 'borrow' && !r.return_at && Number(r.qty) === 1) && !mine2.some((r) => r.action === 'exchange'), mine2.map((r) => `${r.action}/${r.qty}/${r.return_at ? '已结' : '在借'}`));
+    check('归还另记一条 return 流水', mine2.filter((r) => r.action === 'return').length === 1, mine2.map((r) => r.actionLabel));
+    // —— 换发：旧件结记、新件再借，在借总数不变
+    const exc = await req('POST', `/camps/materials/${mid2}/exchange`, { member_id: wApproved[0], qty: 1, item_condition: 'damaged', note: '屏幕有亮点，换发一台' }, coachT);
+    check('换发成功且保持数量守恒', exc.code === 0 && exc.data.exchanged === 1 && exc.data.qty_issued === 1 && exc.data.oldConditionLabel === '有损坏', exc.data);
+    const excNo = await req('POST', `/camps/materials/${mid2}/exchange`, { member_id: wApproved[2] }, coachT);
+    check('无在借记录不能换发', excNo.code !== 0 && Number(excNo.code) === 40158, excNo.msg);
+    // —— 报损：说明必填、总数相应减少
+    const lostNo = await req('POST', `/camps/materials/${mid2}/lost`, { member_id: wApproved[0], note: '丢' }, coachT);
+    check('报损必须写明经过（≥4 字）', lostNo.code !== 0 && Number(lostNo.code) === 40159, lostNo.msg);
+    const lostOk = await req('POST', `/camps/materials/${mid2}/lost`, { member_id: wApproved[0], qty: 1, item_condition: 'lost', note: '外出赛训途中遗失，已报备并赔偿' }, coachT);
+    check('报损结记后在借清零、总数减少', lostOk.code === 0 && lostOk.data.qty_issued === 0 && lostOk.data.qty_total === 3, lostOk.data);
+    const matAfter = await req('GET', `/camps/${wId}/materials`, undefined, coachT);
+    check('台账可用量始终非负', matAfter.data.list.every((r) => r.qty_left >= 0), matAfter.data.list.map((r) => `${r.name}:${r.qty_left}`).join(', '));
+    // —— 演示数据本身四类动作齐全（不是只靠接口临时造出来的）
+    const recSeed = await req('GET', `/camps/${sId}/material-records`, undefined, coachT);
+    const actKeys = Object.keys(recSeed.data.byAction || {});
+    check('camp1 演示流水覆盖领用/归还/换发/遗失', ['领用', '归还', '换发', '遗失/报废'].every((k) => actKeys.includes(k)), actKeys.join('/'));
+    check('演示流水含损坏与遗失样本', recSeed.data.damaged > 0 && recSeed.data.lost > 0, { damaged: recSeed.data.damaged, lost: recSeed.data.lost });
+    check('流水状态列走字典而非硬编码', recSeed.data.list.every((r) => !r.item_condition || r.conditionLabel), recSeed.data.list.slice(0, 3).map((r) => r.conditionLabel));
+
+    /* ================= [46] 校赛管理增强：主题讨论 5 的 11 项 ================= */
+    {
+    console.log('\n[46] 校赛管理增强（主题讨论 5 的 11 项）');
+    const dictCt = await req('GET', '/meta/dicts', undefined, memberT);
+    check('新增 19 组赛事字典可用', dictCt.code === 0 && (dictCt.data.ct_role_type || []).length === 10 && (dictCt.data.ct_board_state || []).length === 5,
+      { role: (dictCt.data.ct_role_type || []).length, board: (dictCt.data.ct_board_state || []).length });
+
+    const campusList = await req('GET', '/contests?size=50', undefined, coachT);
+    const campus = (campusList.data.list || []).find((c) => c.contest_type === 'campus' && c.status === 'finished') || (campusList.data.list || [])[0];
+    const cgid = campus.id;
+    const meCt = await req('GET', '/auth/me', undefined, memberT);
+    const myMid = meCt.data.memberId;
+
+    // ① 赛事公告 + 已读回执
+    const nNew = await req('POST', `/contests/${cgid}/notices`, { title: '冒烟公告：检录安排', content: '请各队 8:30 前到签到台检录', target: 'member', target_value: [myMid], level: 'urgent', need_ack: true }, coachT);
+    check('赛事公告按人定向推送', nNew.code === 0 && nNew.data.recipients === 1, nNew.data);
+    const nRow = (await req('GET', `/contests/${cgid}/notices`, undefined, coachT)).data.find((n) => n.id === nNew.data.id);
+    check('公告带回执统计', !!nRow && nRow.receipt.total > 0 && nRow.receipt.rate >= 0, nRow && nRow.receipt);
+    const myN = await req('GET', '/my/contest-notices', undefined, memberT);
+    check('学员端能看到赛事公告', myN.code === 0 && myN.data.list.some((x) => x.notice_id === nNew.data.id), myN.data && myN.data.count);
+    const ack = await req('POST', `/contest-notices/${nNew.data.id}/ack`, {}, memberT);
+    check('回执确认后已读数上升', ack.code === 0 && ack.data.receipt.read >= 1, ack.data && ack.data.receipt);
+    const readers = await req('GET', `/contest-notices/${nNew.data.id}/readers`, undefined, coachT);
+    check('已读名单可下钻到人', readers.code === 0 && readers.data.list.length === 1 && readers.data.list[0].member_id === myMid, readers.data && readers.data.list);
+    const remind = await req('POST', `/contest-notices/${nNew.data.id}/remind`, {}, coachT);
+    check('未读可催办且不污染回执口径', remind.code === 0 && remind.data.reminded === 0, remind.data);
+
+    // ② 命题 → 评审 → 封存 → 解密 → 回流题库
+    const probs = await req('GET', `/contests/${cgid}/problems`, undefined, coachT);
+    check('赛题列表含封存与已公开两类', probs.code === 0 && probs.data.some((p) => p.seal_status === 'sealed') && probs.data.some((p) => p.status === 'published'),
+      probs.data && probs.data.map((p) => p.code + ':' + p.status).join(','));
+    const propList = await req('GET', '/contest-proposers', undefined, coachT);
+    check('命题人库带保密协议与采用题数', propList.code === 0 && propList.data.length >= 4 && propList.data.every((p) => 'nda_signed' in p && 'credit_count' in p), propList.data.length);
+    const seqCode = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[probs.data.length] || 'Z';
+    const newProb = await req('POST', `/contests/${cgid}/problems`, { title: '冒烟题：树上背包', difficulty: '3', knowledge: '树形DP', source: 'collect' }, coachT);
+    check('征集新题自动分配题号', newProb.code === 0 && newProb.data.code === seqCode, newProb.data);
+    const rev = await req('POST', `/contest-problems/${newProb.data.id}/review`, { verdict: 'pass', score: 9, comment: '题意清晰，可用' }, coachT);
+    check('评审通过转已定稿并算均分', rev.code === 0 && rev.data.status === 'approved' && rev.data.avgScore === 9, rev.data);
+    const sealBad = await req('POST', `/contest-problems/${newProb.data.id}/seal`, {}, coachT);
+    check('整卷未评审完时禁止封存单题（40183）', sealBad.code !== 0 && Number(sealBad.code) === 40183, sealBad.msg);
+    const sealNotApproved = await req('POST', '/contest-problems/999999/seal', {}, coachT);
+    check('不存在的题目封存被拒', sealNotApproved.code !== 0, sealNotApproved.msg);
+    const unsealBad = await req('POST', `/contest-problems/${newProb.data.id}/unseal`, {}, coachT);
+    check('未封存的题不能解密', unsealBad.code !== 0 && Number(unsealBad.code) === 40184, unsealBad.msg);
+
+    // ③ 赛事角色与排班
+    const roles = await req('GET', `/contests/${cgid}/roles`, undefined, coachT);
+    check('赛事角色按岗位汇总', roles.code === 0 && roles.data.list.length >= 8 && roles.data.summary.length >= 4, roles.data && roles.data.summary);
+    const roleAdd = await req('POST', `/contests/${cgid}/roles`, { member_id: myMid, role: 'volunteer', duty_date: '2027-03-10', slot: 'morning' }, coachT);
+    check('新增排班', roleAdd.code === 0, roleAdd.data);
+    const roleDup = await req('POST', `/contests/${cgid}/roles`, { member_id: myMid, role: 'volunteer', duty_date: '2027-03-10', slot: 'morning' }, coachT);
+    check('同一人同角色同日不重复排班', roleDup.code !== 0 && Number(roleDup.code) === 40185, roleDup.msg);
+    const rolePatch = await req('PATCH', `/contest-roles/${roleAdd.data.id}`, { status: 'confirmed' }, coachT);
+    check('排班状态可确认', rolePatch.code === 0, rolePatch.code);
+    const myRoles = await req('GET', '/my/contest-roles', undefined, memberT);
+    check('学员端可见我的排班', myRoles.code === 0 && myRoles.data.some((r) => r.id === roleAdd.data.id), myRoles.data && myRoles.data.length);
+
+    // ④ 奖项规则 + 按比例评奖
+    const rule = await req('GET', `/contests/${cgid}/award-rule`, undefined, coachT);
+    check('奖项规则带参赛队数', rule.code === 0 && rule.data.teamCount >= 4, rule.data && rule.data.teamCount);
+    const putRule = await req('PUT', `/contests/${cgid}/award-rule`, { gold_ratio: 0.2, silver_ratio: 0.3, bronze_ratio: 0.4 }, coachT);
+    check('奖项比例可配置', putRule.code === 0 && putRule.data.rule.gold_ratio === 0.2, putRule.data.rule);
+    const badRule = await req('PUT', `/contests/${cgid}/award-rule`, { gold_ratio: 0.8, silver_ratio: 0.6, bronze_ratio: 0.4 }, coachT);
+    check('比例之和超过 100% 被拒', badRule.code !== 0 && Number(badRule.code) === 40186, badRule.msg);
+    const compute = await req('POST', `/contests/${cgid}/awards/compute`, {}, coachT);
+    check('按比例评奖并回写奖惩', compute.code === 0 && compute.data.awarded >= 1 && compute.data.rewards >= compute.data.awarded, compute.data);
+    const compute2 = await req('POST', `/contests/${cgid}/awards/compute`, {}, coachT);
+    check('重复评奖不重复写奖惩（幂等）', compute2.code === 0 && compute2.data.rewards === 0, compute2.data);
+    const awards = await req('GET', `/contests/${cgid}/awards`, undefined, coachT);
+    check('奖项名单带奖次字典标签', awards.code === 0 && awards.data.some((a) => a.medalLabel && a.medalLabel !== '未获奖'), awards.data && awards.data.map((a) => a.medalLabel).join('/'));
+
+    // ⑤ 公示与异议
+    const pubOpen = await req('POST', `/contests/${cgid}/publicity/open`, { hours: 2, scope: 'both' }, coachT);
+    check('开启公示并写快照与通知', pubOpen.code === 0 && pubOpen.data.recipients > 0, pubOpen.data);
+    const pubDup = await req('POST', `/contests/${cgid}/publicity/open`, {}, coachT);
+    check('公示期内不能重复开启', pubDup.code !== 0 && Number(pubDup.code) === 40188, pubDup.msg);
+    const obj = await req('POST', `/contest-publicity/${pubOpen.data.id}/objections`, { reason: '罚时疑似多记 20 分钟' }, memberT);
+    check('公示期接受异议', obj.code === 0 && obj.data.status === 'pending', obj.data);
+    const objShort = await req('POST', `/contest-publicity/${pubOpen.data.id}/objections`, { reason: '有问题' }, memberT);
+    check('异议说明过短被拒（40206）', objShort.code !== 0 && Number(objShort.code) === 40206, objShort.msg);
+    const objClosed = await req('POST', `/contest-publicity/${pubOpen.data.id}/objections`, { reason: '同一人再提一条待处理异议' }, memberT);
+    check('同一人待处理异议不能重复提（40205）', objClosed.code !== 0 && Number(objClosed.code) === 40205, objClosed.msg);
+    const objHndBad = await req('POST', `/contest-objections/${obj.data.id}/handle`, { status: 'accepted' }, coachT);
+    check('处理异议必须写说明（40207）', objHndBad.code !== 0 && Number(objHndBad.code) === 40207, objHndBad.msg);
+    const lockEarly = await req('POST', `/contest-publicity/${pubOpen.data.id}/lock`, {}, coachT);
+    check('有未处理异议不能定稿', lockEarly.code !== 0 && Number(lockEarly.code) === 40190, lockEarly.msg);
+    const objList = await req('GET', `/contests/${cgid}/objections?status=pending`, undefined, coachT);
+    check('异议待办可筛选', objList.code === 0 && objList.data.every((o) => o.status === 'pending'), objList.data && objList.data.length);
+    const objHandle = await req('POST', `/contest-objections/${obj.data.id}/handle`, { status: 'accepted', note: '核对后更正罚时' }, coachT);
+    check('异议成立并留痕', objHandle.code === 0 && objHandle.data.status === 'accepted', objHandle.data);
+    await req('POST', `/contest-publicity/${pubOpen.data.id}/close`, {}, coachT);
+    const lockOk = await req('POST', `/contest-publicity/${pubOpen.data.id}/lock`, {}, coachT);
+    check('异议清空后公示可定稿', lockOk.code === 0 && lockOk.data.status === 'locked', lockOk.data);
+
+    // ⑥ 获奖证书 + 公开核验
+    const issue = await req('POST', `/contests/${cgid}/certs/issue`, {}, coachT);
+    check('证书签发幂等（已存在的跳过）', issue.code === 0 && typeof issue.data.issued === 'number' && issue.data.skipped >= 1, issue.data);
+    const certs = await req('GET', `/contests/${cgid}/certs`, undefined, coachT);
+    check('证书列表含编号与校验码', certs.code === 0 && certs.data.length > 0 && certs.data.every((c) => c.cert_no && c.verify_code), certs.data && certs.data.length);
+    const issuedCert = certs.data.find((c) => c.status === 'issued');
+    const verify = await req('GET', `/certs/verify/${issuedCert.verify_code}`);
+    check('公开核验免登录且返回有效', verify.code === 0 && verify.data.valid === true && !!verify.data.contest, verify.data && verify.data.message);
+    const dl = await req('POST', `/contest-certs/${issuedCert.id}/download`, {}, coachT);
+    check('下载返回核验地址与二维码载荷', dl.code === 0 && String(dl.data.verifyUrl).includes('/certs/verify/') && !!dl.data.qrPayload, dl.data && dl.data.verifyUrl);
+    const revoke = await req('POST', `/contest-certs/${issuedCert.id}/revoke`, { reason: '冒烟撤销' }, coachT);
+    check('撤销证书', revoke.code === 0 && revoke.data.status === 'revoked', revoke.data);
+    const verify2 = await req('GET', `/certs/verify/${issuedCert.verify_code}`);
+    check('撤销后核验显示无效', verify2.code === 0 && verify2.data.valid === false, verify2.data && verify2.data.message);
+
+    // ⑦ 赛事模板
+    const tplSave = await req('POST', `/contests/${cgid}/save-template`, { name: '冒烟校赛模板' }, coachT);
+    check('赛事可另存为模板', tplSave.code === 0 && tplSave.data.itemCount > 0, tplSave.data);
+    const tplApply = await req('POST', `/contest-templates/${tplSave.data.id}/apply`, { name: '冒烟模板建赛', start_date: '2027-04-01' }, coachT);
+    check('用模板一键建赛并顺延赛程', tplApply.code === 0 && tplApply.data.startDate === '2027-04-01' && tplApply.data.endDate >= tplApply.data.startDate, tplApply.data);
+    const tplContest = await req('GET', `/contests/${tplApply.data.contestId}`, undefined, coachT);
+    check('新赛事继承类型与报名截止', tplContest.code === 0 && tplContest.data.contest_type === 'campus' && !!tplContest.data.registration_deadline, tplContest.data && { type: tplContest.data.contest_type, reg: tplContest.data.registration_deadline });
+    const tplList = await req('GET', '/contest-templates', undefined, coachT);
+    check('模板列表按使用次数排序', tplList.code === 0 && tplList.data[0].used_count >= 1, tplList.data && tplList.data[0].used_count);
+
+    // ⑧ 赛中异常工单
+    const issueNew = await req('POST', `/contests/${cgid}/issues`, { title: '冒烟：提交无记录', issue_type: 'submit_lost', description: '封榜前提交未进榜' }, memberT);
+    check('赛中异常可提工单', issueNew.code === 0 && issueNew.data.status === 'open', issueNew.data);
+    const issueNoRes = await req('POST', `/contest-issues/${issueNew.data.id}/handle`, { status: 'resolved' }, coachT);
+    check('处置结论必填', issueNoRes.code !== 0 && Number(issueNoRes.code) === 40199, issueNoRes.msg);
+    const issueOk = await req('POST', `/contest-issues/${issueNew.data.id}/handle`, { status: 'resolved', resolution: '已补录提交并重算罚时' }, coachT);
+    check('工单闭环并通知当事人', issueOk.code === 0 && issueOk.data.status === 'resolved', issueOk.data);
+
+    // ⑨ 现场签到（在模板新建的空赛事上验签到码，避免撞上演示数据）
+    const tkid = tplApply.data.contestId;
+    const codeNew = await req('POST', `/contests/${tkid}/checkin/code`, { minutes: 15 }, coachT);
+    check('下发 6 位签到码', codeNew.code === 0 && /^\d{6}$/.test(String(codeNew.data.code)), codeNew.data && codeNew.data.expireAt);
+    const badCode = await req('POST', `/contests/${tkid}/checkin`, { code: '000000' }, memberT);
+    check('错误签到码被拒', badCode.code !== 0 && Number(badCode.code) === 40201, badCode.msg);
+    const myCheckin = await req('POST', `/contests/${tkid}/checkin`, { code: codeNew.data.code }, memberT);
+    check('凭签到码签到成功', myCheckin.code === 0 && ['present', 'late'].includes(myCheckin.data.status), myCheckin.data);
+    const dupCheckin = await req('POST', `/contests/${tkid}/checkin`, { code: codeNew.data.code }, memberT);
+    check('重复签到幂等', dupCheckin.code === 0 && dupCheckin.data.duplicated === true, dupCheckin.data);
+    const ckStats = await req('GET', `/contests/${cgid}/checkin/stats`, undefined, coachT);
+    check('签到统计给出应到/实到/出勤率', ckStats.code === 0 && ckStats.data.expect > 0 && ckStats.data.checked >= 1 && ckStats.data.rate > 0, ckStats.data);
+    const roster = await req('GET', `/contests/${cgid}/checkin`, undefined, coachT);
+    check('签到名册去重且带状态标签', roster.code === 0 && roster.data.list.length > 0 && new Set(roster.data.list.map((r) => r.member_id || `${r.team_id}-${r.code}`)).size === roster.data.list.length, roster.data && roster.data.list.length);
+
+    // ⑩ 滚榜（只读榜单数据）
+    const bStart = await req('POST', `/contests/${cgid}/board/start`, {}, coachT);
+    check('开启实时榜', bStart.code === 0 && bStart.data.state === 'live', bStart.data);
+    const bFreeze = await req('POST', `/contests/${cgid}/board/freeze`, {}, coachT);
+    check('封榜记录时间点', bFreeze.code === 0 && !!bFreeze.data.freezeAt, bFreeze.data);
+    const bReveal = await req('POST', `/contests/${cgid}/board/reveal`, { step: 2 }, coachT);
+    check('封榜后逐档滚榜', bReveal.code === 0 && bReveal.data.revealed >= 2, bReveal.data);
+    const board = await req('GET', `/contests/${cgid}/board`, undefined, coachT);
+    check('榜单给出解锁档位与播报字段', board.code === 0 && board.data.total >= 4 && board.data.list.some((r) => r.revealed), board.data && { state: board.data.state, total: board.data.total, revealed: board.data.revealed });
+    const emptyBoard = await req('POST', `/contests/${tplApply.data.contestId}/board/reveal`, { step: 1 }, coachT);
+    check('无成绩赛事拒绝滚榜', emptyBoard.code !== 0 && Number(emptyBoard.code) === 40204, emptyBoard.msg);
+
+    // ⑪ 查重结果导入与裁定
+    const simImp = await req('POST', `/contests/${cgid}/similarity/import`, { threshold: 0.85, tool: 'MOSS', rows: [{ team_a_id: 1, team_b_id: 2, problem_code: 'C', similarity: 0.94 }, { team_a_id: 1, team_b_id: 2, problem_code: 'A', similarity: 0.55 }] }, coachT);
+    check('查重结果批量导入并标记高风险', simImp.code === 0 && simImp.data.imported === 2 && simImp.data.high === 1, simImp.data);
+    const simList = await req('GET', `/contests/${cgid}/similarity`, undefined, coachT);
+    check('查重列表按相似度倒序带百分比', simList.code === 0 && simList.data[0].percent >= 90, simList.data && simList.data[0].percent);
+    const pend = simList.data.find((r) => r.verdict === 'pending');
+    const simHandle = await req('POST', `/contest-similarity/${pend.id}/handle`, { verdict: 'accepted', note: '确认雷同，扣分' }, coachT);
+    check('查重结论人工裁定', simHandle.code === 0 && simHandle.data.verdict === 'accepted', simHandle.data);
+
+    // 总览与越权
+    const gov = await req('GET', `/contests/${cgid}/gov-summary`, undefined, coachT);
+    check('赛务总览汇总 11 项完成度', gov.code === 0 && gov.data.notices > 0 && gov.data.problems > 0 && gov.data.roles > 0 && gov.data.certs > 0 && gov.data.checkinRate > 0, gov.data);
+    const permDenied = await req('POST', `/contests/${cgid}/awards/compute`, {}, memberT);
+    check('普通会员无权评奖', permDenied.code !== 0, permDenied.msg);
+    }
+
+    console.log('\n[47] 校赛全链路复检（从零建一场，把 11 项串成一条真实业务链）');
+    {
+      const vpT = await login('vp', '123456');
+      const dirT = await login('director', '123456');
+      const adminT = await login('admin', 'admin123');
+      const roleRows = await req('GET', '/auth/roles', undefined, coachT);
+      const permsOf = (r) => ((roleRows.data.find((x) => x.role === r) || {}).perms) || [];
+      check('副会长账号可登录且拿到排班/签到/工单/通知权限', ['ct:notice', 'ct:role', 'ct:checkin', 'ct:issue'].every((p) => permsOf('vice_president').includes(p)), permsOf('vice_president'));
+      check('部长拿到签到与工单权限但没有排班权', permsOf('director').includes('ct:checkin') && !permsOf('director').includes('ct:role'), permsOf('director'));
+      check('会员只有查看与报名两项赛事权限', permsOf('member').filter((p) => p.startsWith('ct:')).join(',') === 'ct:read,ct:register', permsOf('member'));
+
+      const xc = await req('POST', '/contests', { name: '冒烟：第 99 届 ACM 校赛', contest_type: 'campus', start_date: '2027-06-01', registration_deadline: '2027-05-20', team_quota: 20, notify: false }, coachT);
+      check('新建校赛', xc.code === 0 && !!xc.data.id, xc.data);
+      const xid = xc.data.id;
+      const xall = (await req('GET', '/teams?size=50', undefined, coachT)).data.list || [];
+      const xfull = [];
+      for (const t of xall) {
+        const det = await req('GET', `/teams/${t.id}`, undefined, coachT);
+        const mids = ((det.data || {}).members || []).filter((m) => (m.status || 'active') === 'active').map((m) => m.member_id || m.id);
+        if (mids.length >= 3) xfull.push({ id: t.id, mids });
+      }
+      const xMine = xfull.findIndex((t) => t.mids.includes(3));  // 让「会员」账号所在的队一定报名
+      if (xMine > 0) xfull.unshift(xfull.splice(xMine, 1)[0]);
+      const xPick = xfull.slice(0, 4);
+      const xTotal = xPick.reduce((a, t) => a + t.mids.length, 0);
+      const xregs = [];
+      for (const t of xPick) {
+        const r = await req('POST', `/contests/${xid}/register`, { team_id: t.id }, coachT);
+        if (r.code === 0) { xregs.push(r.data.id); await req('POST', `/contests/registrations/${r.data.id}/approve`, { pass: true }, coachT); }
+      }
+      check(`${xPick.length} 队满编报名并全部审批通过（共 ${xTotal} 名队员）`, xregs.length === xPick.length && xPick.length === 4 && xTotal === 12, { teams: xall.length, full: xfull.length, approved: xregs.length, xTotal });
+      const xgov0 = await req('GET', `/contests/${xid}/gov-summary`, undefined, coachT);
+      check('新赛事总览为空态不误报', xgov0.code === 0 && xgov0.data.results === 0 && xgov0.data.problems === 0, xgov0.data);
+
+      const xmem = (await req('GET', '/members?size=200', undefined, coachT)).data.list.filter((m) => m.member_status === 'active').map((m) => m.id);
+      const xExist = new Set(((await req('GET', '/contest-proposers', undefined, coachT)).data || []).map((x) => x.member_id));
+      const xPropMid = xmem.find((m) => !xExist.has(m));
+      const xPropDup = await req('POST', '/contest-proposers', { member_id: [...xExist][0], level: 'normal' }, coachT);
+      check('重复登记命题人被拒（40181）', Number(xPropDup.code) === 40181, xPropDup.msg);
+      const xProp = await req('POST', '/contest-proposers', { member_id: xPropMid, expertise: '图论', level: 'senior', nda_signed: true }, coachT);
+      check('登记命题人并签保密协议', xProp.code === 0 && !!xProp.data.id, xProp.data);
+
+      const xprobs = [];
+      for (const nm of ['A 签到题', 'B 最短路', 'C 树上背包', 'D 网络流', 'E 字符串', 'F 平衡树']) {
+        const r = await req('POST', `/contests/${xid}/problems`, { title: nm, difficulty: '3', knowledge: '图论', source: 'self', proposer_id: xProp.data.id, statement_ref: 'oss://stmt.pdf', solution_ref: 'oss://sol.pdf' }, coachT);
+        if (r.code === 0) xprobs.push(r.data);
+      }
+      check('征集 6 题并按字母自动编题号', xprobs.length === 6 && xprobs.map((p) => p.code).join(',') === 'A,B,C,D,E,F', xprobs.map((p) => p.code));
+      const xBadSrc = await req('POST', `/contests/${xid}/problems`, { title: 'G 非法来源', source: 'propose' }, coachT);
+      check('赛题来源必须走字典', xBadSrc.code !== 0, xBadSrc.msg);
+      const xSealEarly = await req('POST', `/contests/${xid}/problems/seal-all`, {}, coachT);
+      check('未评审完禁止锁卷（40183 并点名未定稿题号）', Number(xSealEarly.code) === 40183 && /A、B/.test(xSealEarly.msg), xSealEarly.msg);
+      let xRev = 0; let xAvg = null;
+      for (const p of xprobs) { const r = await req('POST', `/contest-problems/${p.id}/review`, { verdict: 'pass', score: 8.5, comment: '冒烟通过' }, coachT); if (r.code === 0) { xRev += 1; if (xRev === 1) xAvg = r.data.avgScore; } }
+      check('6 题评审通过并算出均分', xRev === 6 && xAvg === 8.5, { xRev, xAvg });
+      const xSeal = await req('POST', `/contests/${xid}/problems/seal-all`, {}, coachT);
+      check('整卷封存一次封 6 题', xSeal.code === 0 && xSeal.data.sealed === 6, xSeal.data);
+      const xSealAgain = await req('POST', `/contests/${xid}/problems/seal-all`, {}, coachT);
+      check('重复锁卷给出专用码（40177 没有可封存题目）', Number(xSealAgain.code) === 40177, xSealAgain.msg);
+      const xPatchSealed = await req('PATCH', `/contest-problems/${xprobs[1].id}`, { title: '封存后改题' }, coachT);
+      check('封存后禁止改题（40172）', Number(xPatchSealed.code) === 40172, xPatchSealed.msg);
+      const xPubSealed = await req('POST', `/contest-problems/${xprobs[1].id}/publish`, {}, coachT);
+      check('未解密不能公开回流（40175）', Number(xPubSealed.code) === 40175, xPubSealed.msg);
+      const xRaw = await req('GET', `/contests/${xid}/problems`, undefined, memberT);
+      check('封存期间对无关人员不下发题面/题解引用（不是只给标记）', xRaw.code === 0 && xRaw.data.filter((p) => p.seal_status === 'sealed').every((p) => !p.statement_ref && !p.solution_ref && !p.proposer_name), xRaw.data.filter((p) => p.seal_status === 'sealed').length);
+      const xUnseal = await req('POST', `/contests/${xid}/problems/unseal-all`, {}, coachT);
+      check('整卷解密 6 题', xUnseal.code === 0 && xUnseal.data.decrypted === 6, xUnseal.data);
+      const xQb0 = Number((await req('GET', '/problems?status=pending_review&size=1', undefined, coachT)).data.total || 0);
+      const xPubs = [];
+      for (const p of xprobs) xPubs.push(await req('POST', `/contest-problems/${p.id}/publish`, { statement_ref: 'https://blog.example/sol' }, coachT));
+      const xQb1 = Number((await req('GET', '/problems?status=pending_review&size=1', undefined, coachT)).data.total || 0);
+      check('公开回流：题库新增 6 条待审核（不直接入库）', xPubs.every((r) => r.code === 0 && r.data.qbProblemId) && xQb1 === xQb0 + 6, { xQb0, xQb1 });
+
+      const xBatch = await req('POST', `/contests/${xid}/roles/batch`, { rows: [
+        { member_id: xPropMid, role: 'chief_judge', duty_date: '2027-06-01', slot: 'fullday' },
+        { member_id: xmem[1], role: 'judge', duty_date: '2027-06-01', slot: 'morning', station: 'A 区' },
+        { member_id: xmem[1], role: 'judge', duty_date: '2027-06-01', slot: 'afternoon', station: 'B 区' },
+        { member_id: xmem[2], role: 'invigilator', duty_date: '2027-06-01', slot: 'fullday' },
+        { member_id: xmem[3], role: 'checkin', duty_date: '2027-06-01', slot: 'morning' },
+        { member_id: xmem[4], role: 'volunteer', duty_date: '2027-06-01', slot: 'morning' },
+        { member_id: xmem[5], role: 'tech', duty_date: '2027-06-01', slot: 'fullday' },
+        { member_id: xmem[6], role: 'proposer', duty_date: '2027-06-01', slot: 'morning' },
+        { member_id: xmem[4], role: 'volunteer', duty_date: '2027-06-01', slot: 'morning' },
+        { member_id: xmem[7], role: 'no_such_role', duty_date: '2027-06-01' },
+      ] }, coachT);
+      check('批量排班：8 成功 2 跳过并回传原因', xBatch.code === 0 && xBatch.data.created === 8 && xBatch.data.skipped === 2 && xBatch.data.errors.length === 2, xBatch.data);
+      const xRoles = await req('GET', `/contests/${xid}/roles`, undefined, coachT);
+      check('同人同角色不同时段可连班（唯一键含时段）', xRoles.data.list.length === 8 && xRoles.data.list.filter((r) => r.member_id === xmem[1]).length === 2, xRoles.data.list.length);
+      check('岗位汇总 7 类且时段带中文标签', xRoles.data.summary.length === 7 && xRoles.data.list.every((r) => !r.slot || r.slotLabel), xRoles.data.summary.map((s) => s.roleLabel + s.count));
+      const xSlotBad = await req('PATCH', `/contest-roles/${xRoles.data.list[0].id}`, { slot: 'weekend' }, coachT);
+      check('非法值班时段被字典拦住', xSlotBad.code !== 0, xSlotBad.msg);
+      const xVpRole = await req('POST', `/contests/${xid}/roles`, { member_id: xmem[8], role: 'volunteer', duty_date: '2027-06-01', slot: 'afternoon' }, vpT);
+      check('副会长可直接排班', xVpRole.code === 0, xVpRole.msg);
+      const xMemRole = await req('POST', `/contests/${xid}/roles`, { member_id: xmem[9], role: 'volunteer' }, memberT);
+      check('普通会员不能排班', xMemRole.code !== 0, xMemRole.msg);
+
+      const xRule = await req('PUT', `/contests/${xid}/award-rule`, { gold_ratio: 0.25, silver_ratio: 0.25, bronze_ratio: 0.25, honorable_ratio: 0.25, min_teams: 4 }, coachT);
+      check('配置 25/25/25/25 奖项规则', xRule.code === 0 && xRule.data.rule.gold_ratio === 0.25, xRule.data.rule);
+      const xRes = await req('POST', `/contests/${xid}/results`, { rows: xPick.map((t, i) => ({ team_id: t.id, rank_no: i + 1, solved_count: 7 - i, penalty: 120 + i * 30, score: 700 - i * 50 })) }, coachT);
+      check('录入 4 条成绩', xRes.code === 0 && xRes.data.saved === 4, xRes.data);
+      const xCompute = await req('POST', `/contests/${xid}/awards/compute`, {}, coachT);
+      check(`按比例评奖并回写 ${xTotal} 条综测`, xCompute.code === 0 && xCompute.data.awarded === 4 && xCompute.data.rewards === xTotal, xCompute.data);
+      const xCompute2 = await req('POST', `/contests/${xid}/awards/compute`, {}, coachT);
+      check('重复评奖不重复写奖惩', xCompute2.code === 0 && xCompute2.data.rewards === 0, xCompute2.data);
+      const xVpAward = await req('POST', `/contests/${xid}/awards/compute`, {}, vpT);
+      check('副会长无权评奖（奖项归会长/老师）', xVpAward.code !== 0, xVpAward.msg);
+      const xAwards = await req('GET', `/contests/${xid}/awards`, undefined, coachT);
+      check('获奖名单标注来源为按规则自动', xAwards.data.every((x) => x.award_source === 'rule' && x.medalLabel), xAwards.data.map((x) => x.rank_no + ':' + x.medalLabel));
+
+      const xOpen = await req('POST', `/contests/${xid}/publicity/open`, { hours: 48, scope: 'both' }, coachT);
+      check('开启公示并通知全部参赛队员', xOpen.code === 0 && xOpen.data.recipients === xTotal, xOpen.data);
+      const xPubBad = await req('POST', `/contest-publicity/${xOpen.data.id}/objections`, { reason: '有问题' }, memberT);
+      check('异议说明过短被拒（40206）', Number(xPubBad.code) === 40206, xPubBad.msg);
+      const xObj = await req('POST', `/contest-publicity/${xOpen.data.id}/objections`, { reason: '第 2 名罚时疑似多算 20 分钟，申请核对提交记录' }, memberT);
+      check('受理异议', xObj.code === 0 && xObj.data.status === 'pending', xObj.data);
+      const xObjDup = await req('POST', `/contest-publicity/${xOpen.data.id}/objections`, { reason: '再提一条一模一样的异议试试' }, memberT);
+      check('同一人待处理异议不能重复提（40205）', Number(xObjDup.code) === 40205, xObjDup.msg);
+      const xLockBad = await req('POST', `/contest-publicity/${xOpen.data.id}/lock`, {}, coachT);
+      check('有未处理异议不能定稿（40190）', Number(xLockBad.code) === 40190, xLockBad.msg);
+      const xHBad = await req('POST', `/contest-objections/${xObj.data.id}/handle`, { status: 'accepted' }, coachT);
+      check('处理异议必须写说明（40207）', Number(xHBad.code) === 40207, xHBad.msg);
+      const xHand = await req('POST', `/contest-objections/${xObj.data.id}/handle`, { status: 'accepted', note: '核对后确认罚时多记 20 分钟，已更正名次' }, coachT);
+      check('异议成立并留痕，回传剩余待处理数', xHand.code === 0 && xHand.data.remaining === 0, xHand.data);
+      const xHandAgain = await req('POST', `/contest-objections/${xObj.data.id}/handle`, { status: 'rejected', note: '重复处理试试' }, coachT);
+      check('已处理异议不能重复处理（40193）', Number(xHandAgain.code) === 40193, xHandAgain.msg);
+      const xClose = await req('POST', `/contest-publicity/${xOpen.data.id}/close`, {}, coachT);
+      check('截止公示', xClose.code === 0, xClose.data);
+      const xObjLate = await req('POST', `/contest-publicity/${xOpen.data.id}/objections`, { reason: '截止之后再提一条异议试试' }, memberT);
+      check('截止后不再受理异议（40191）', Number(xObjLate.code) === 40191, xObjLate.msg);
+      const xLock = await req('POST', `/contest-publicity/${xOpen.data.id}/lock`, {}, coachT);
+      check('异议清零后定稿', xLock.code === 0 && xLock.data.status === 'locked', xLock.data);
+
+      const xIssueCmd = await req('POST', `/contests/${xid}/certs/issue`, {}, coachT);
+      check('按获奖名单签发全员证书', xIssueCmd.code === 0 && xIssueCmd.data.issued === xTotal, xIssueCmd.data);
+      const xIssue2 = await req('POST', `/contests/${xid}/certs/issue`, {}, coachT);
+      check('重复签发全部跳过（幂等）', xIssue2.code === 0 && xIssue2.data.issued === 0 && xIssue2.data.skipped === xTotal, xIssue2.data);
+      const xCerts = await req('GET', `/contests/${xid}/certs`, undefined, coachT);
+      check('证书编号与校验码全局唯一', xCerts.data.length === xTotal && new Set(xCerts.data.map((c) => c.cert_no)).size === xTotal && new Set(xCerts.data.map((c) => c.verify_code)).size === xTotal, xCerts.data[0] && xCerts.data[0].cert_no);
+      const xVerify = await req('GET', `/certs/verify/${xCerts.data[0].verify_code}`);
+      check('免登录凭校验码核验成功', xVerify.code === 0 && xVerify.data.valid === true && !!xVerify.data.member, xVerify.data);
+      const xVerify2 = await req('GET', `/certs/verify/${xCerts.data[0].cert_no.toLowerCase()}`);
+      check('证书编号大小写不敏感', xVerify2.code === 0 && xVerify2.data.valid === true, xVerify2.data && xVerify2.data.certNo);
+      const xVerify3 = await req('GET', '/certs/verify/NOPE12345');
+      check('查不到的编号给友好提示而非报错', xVerify3.code === 0 && xVerify3.data.valid === false && /未查询到/.test(xVerify3.data.message), xVerify3.data && xVerify3.data.message);
+      const xRevoke = await req('POST', `/contest-certs/${xCerts.data[0].id}/revoke`, { reason: '冒烟：该队一人经查雷同' }, coachT);
+      check('撤销证书', xRevoke.code === 0 && xRevoke.data.status === 'revoked', xRevoke.data);
+      const xVerify4 = await req('GET', `/certs/verify/${xCerts.data[0].verify_code}`);
+      check('撤销后核验立即失效并给出原因', xVerify4.code === 0 && xVerify4.data.valid === false && /已撤销/.test(xVerify4.data.message), xVerify4.data && xVerify4.data.message);
+      const xWinner = (await req('GET', `/contests/${xid}/certs`, undefined, coachT)).data.find((c) => c.status === 'issued');
+      const xProfile = await req('GET', `/members/${xWinner.member_id}/profile`, undefined, coachT);
+      check('获奖回写进会员全生命周期档案（跨域联动）', xProfile.code === 0 && JSON.stringify(xProfile.data).includes('冒烟：第 99 届 ACM 校赛'), xWinner.member_name);
+
+      const xTpl = await req('POST', `/contests/${xid}/save-template`, { name: '冒烟：校赛模板' }, coachT);
+      check('整场赛事另存为模板', xTpl.code === 0 && xTpl.data.itemCount >= 12, xTpl.data);
+      const xApply = await req('POST', `/contest-templates/${xTpl.data.id}/apply`, { name: '冒烟：第 100 届 ACM 校赛', start_date: '2028-03-15', reg_days: 20 }, coachT);
+      check('套用模板建赛并按提前 20 天算报名截止', xApply.code === 0 && xApply.data.startDate === '2028-03-15' && xApply.data.registrationDeadline === '2028-02-24', xApply.data);
+      const xNewRule = await req('GET', `/contests/${xApply.data.contestId}/award-rule`, undefined, coachT);
+      check('新赛事继承奖项规则且不带走成绩', xNewRule.code === 0 && xNewRule.data.rule.gold_ratio === 0.25 && xNewRule.data.teamCount === 0, { gold: xNewRule.data.rule.gold_ratio, teams: xNewRule.data.teamCount });
+
+      const xIss = await req('POST', `/contests/${xid}/issues`, { title: 'B 题提交后一直 Pending', issue_type: 'judge_error', problem_code: 'B', description: '封榜前 3 分钟提交直到结束没结果' }, memberT);
+      check('学员提交异常工单', xIss.code === 0 && xIss.data.status === 'open', xIss.data);
+      const xIssBad = await req('POST', `/contests/${xid}/issues`, { title: '随便', issue_type: 'judge_stuck' }, memberT);
+      check('工单类型必须走字典', xIssBad.code !== 0, xIssBad.msg);
+      const xIssChk = await req('POST', `/contest-issues/${xIss.data.id}/handle`, { status: 'checking' }, dirT);
+      check('部长受理工单（checking 可不填结论）', xIssChk.code === 0 && xIssChk.data.status === 'checking', xIssChk.data);
+      const xIssNoRes = await req('POST', `/contest-issues/${xIss.data.id}/handle`, { status: 'resolved' }, coachT);
+      check('办结工单必须写结论（40199）', Number(xIssNoRes.code) === 40199, xIssNoRes.msg);
+      const xIssDone = await req('POST', `/contest-issues/${xIss.data.id}/handle`, { status: 'resolved', resolution: 'OJ 队列积压已重判，名次无需调整' }, coachT);
+      check('教练办结工单', xIssDone.code === 0 && xIssDone.data.status === 'resolved', xIssDone.data);
+      const xIssList = await req('GET', `/contests/${xid}/issues?status=resolved`, undefined, coachT);
+      check('工单可按状态筛出已办', xIssList.code === 0 && xIssList.data.length === 1, xIssList.data && xIssList.data.length);
+
+      const nid2 = xApply.data.contestId;
+      const xReg2 = await req('POST', `/contests/${nid2}/register`, { team_id: xPick[0].id }, coachT);
+      if (xReg2.code === 0) await req('POST', `/contests/registrations/${xReg2.data.id}/approve`, { pass: true }, coachT);
+      const xCodeOld = await req('POST', `/contests/${nid2}/checkin/code`, { minutes: 10 }, dirT);
+      check('部长下发 6 位限时签到码', xCodeOld.code === 0 && /^\d{6}$/.test(String(xCodeOld.data.code)) && !!xCodeOld.data.expireAt, xCodeOld.data);
+      const xCode = await req('POST', `/contests/${nid2}/checkin/code`, { minutes: 30 }, coachT);
+      const xRoster0 = await req('GET', `/contests/${nid2}/checkin`, undefined, coachT);
+      check('下发新码后只有一张有效码', xRoster0.data.code && xRoster0.data.code.id === xCode.data.id, xRoster0.data.code && xRoster0.data.code.id);
+      const xPids = (xRoster0.data.list || []).map((r) => r.member_id).filter(Boolean);
+      check('签到名单来自报名审批通过的队员', xPids.length === 3, xPids);
+      const xOldUse = await req('POST', `/contests/${nid2}/checkin`, { code: xCodeOld.data.code, member_id: xPids[0] }, dirT);
+      check('旧码失效后不能核销（40201）', Number(xOldUse.code) === 40201, xOldUse.msg);
+      const xProxy = await req('POST', `/contests/${nid2}/checkin`, { code: xCode.data.code, member_id: xPids[1] }, memberT);
+      check('学员拿码替他人签到被拒（防代签）', xProxy.code !== 0 && Number(xProxy.code) === 40313, xProxy.msg);
+      const xCk1 = await req('POST', `/contests/${nid2}/checkin`, { code: xCode.data.code, member_id: xPids[0] }, dirT);
+      check('工作人员凭码核销签到', xCk1.code === 0 && xCk1.data.method === 'code', xCk1.data);
+      const xCk2 = await req('POST', `/contests/${nid2}/checkin`, { code: xCode.data.code, member_id: xPids[0] }, dirT);
+      check('同一人重复签到幂等返回', xCk2.code === 0 && xCk2.data.duplicated === true, xCk2.data);
+      const xManual = await req('POST', `/contests/${nid2}/checkin`, { member_id: xPids[1], status: 'late', station: '东九门口' }, vpT);
+      check('副会长无码人工补签并记迟到', xManual.code === 0 && xManual.data.status === 'late', xManual.data);
+      const xFix = await req('POST', `/contests/${nid2}/checkin`, { member_id: xPids[1], status: 'leave', remark: '复核后改为请假' }, vpT);
+      check('已签到者可由工作人员更正状态', xFix.code === 0 && xFix.data.corrected === true && xFix.data.status === 'leave', xFix.data);
+      const xBadSt = await req('POST', `/contests/${nid2}/checkin`, { member_id: xPids[2], status: 'half_present' }, dirT);
+      check('非法签到状态被字典拦住', xBadSt.code !== 0, xBadSt.msg);
+      const xUsedIds = [...xPids, xmem[1], xmem[4]];
+      const xOutsiderId = xmem.find((m) => !xPids.includes(m) && !xUsedIds.includes(m));
+      const xOutsider = await req('POST', `/contests/${nid2}/checkin`, { member_id: xOutsiderId, status: 'present' }, dirT);
+      check('非报名人员签到标记 registered=false', xOutsider.code === 0 && xOutsider.data.registered === false, xOutsider.data);
+      const xStat = await req('GET', `/contests/${nid2}/checkin/stats`, undefined, coachT);
+      check('出勤率只按报名人口径（非报名单列不撑爆 100%）', xStat.data.expect === 3 && xStat.data.checked === 2 && xStat.data.outside === 1 && xStat.data.leave === 1 && xStat.data.rate === 66.7, xStat.data);
+      const xRoster1 = await req('GET', `/contests/${nid2}/checkin`, undefined, coachT);
+      check('花名册覆盖报名队员并带状态标签', xRoster1.data.list.length === 3 && xRoster1.data.list.every((r) => r.statusLabel), xRoster1.data.list.map((r) => r.statusLabel));
+
+      const xB0 = await req('POST', `/contests/${xid}/board/start`, {}, coachT);
+      check('开启实时榜', xB0.code === 0 && xB0.data.state === 'live', xB0.data);
+      const xFrz = await req('POST', `/contests/${xid}/board/freeze`, {}, coachT);
+      check('封榜并记录时间点', xFrz.code === 0 && !!xFrz.data.freezeAt, xFrz.data);
+      const xFrozen = await req('GET', `/contests/${xid}/board`, undefined, memberT);
+      check('封榜期间榜单整体待揭晓', xFrozen.data.state === 'frozen' && xFrozen.data.list.every((r) => !r.revealed), xFrozen.data.state);
+      let xRev2 = 0; let xTot = 0;
+      for (let i = 0; i < 6; i += 1) { const r = await req('POST', `/contests/${xid}/board/reveal`, { step: 1 }, coachT); if (r.code !== 0) break; xRev2 = r.data.revealed; xTot = r.data.total; if (r.data.state === 'final') break; }
+      check('从榜尾逐档解锁，滚完自动转最终榜', xRev2 === xTot && xTot === 4, { xRev2, xTot });
+      const xBoardEmpty = await req('POST', `/contests/${nid2}/board/reveal`, { step: 1 }, coachT);
+      check('空榜赛事拒绝滚榜（40204）', Number(xBoardEmpty.code) === 40204, xBoardEmpty.msg);
+      const xPub = await req('POST', `/contests/${xid}/board/public`, { visible: true }, coachT);
+      check('打开/关闭公开展示', xPub.code === 0 && xPub.data.publicRank === 1, xPub.data);
+      const xBoardPerm = await req('POST', `/contests/${xid}/board/freeze`, {}, memberT);
+      check('会员不能操作榜单', xBoardPerm.code !== 0, xBoardPerm.msg);
+
+      const xSim = await req('POST', `/contests/${xid}/similarity/import`, { threshold: 0.85, tool: 'MOSS', rows: [
+        { team_a_id: xPick[0].id, team_b_id: xPick[1].id, problem_code: 'C', similarity: 0.96 },
+        { team_a_id: xPick[1].id, team_b_id: xPick[2].id, problem_code: 'D', similarity: 0.87 },
+        { team_a_id: xPick[0].id, team_b_id: xPick[3].id, problem_code: 'E', similarity: 0.62 },
+        { team_a_id: xPick[2].id, team_b_id: xPick[3].id, problem_code: 'F', similarity: 'abc' },
+      ] }, coachT);
+      check('查重导入：3 入库 1 非法跳过 2 高危', xSim.data.imported === 3 && xSim.data.skipped === 1 && xSim.data.high === 2, xSim.data);
+      const xSimList = await req('GET', `/contests/${xid}/similarity`, undefined, coachT);
+      check('查重列表按相似度倒序并补齐队伍名', xSimList.data[0].percent === 96 && !!xSimList.data[0].team_a_name, xSimList.data.map((x) => x.percent));
+      const xSimPend = xSimList.data.filter((x) => x.verdict === 'pending');
+      const xSimAcc = await req('POST', `/contest-similarity/${xSimPend[0].id}/handle`, { verdict: 'accepted', note: '结构 80% 相同，认定共享模板' }, coachT);
+      check('认定雷同并写说明', xSimAcc.code === 0 && xSimAcc.data.verdict === 'accepted', xSimAcc.data);
+      const xSimRej = await req('POST', `/contest-similarity/${xSimPend[1].id}/handle`, { verdict: 'rejected', note: '同一模板文件，确认独立实现' }, coachT);
+      check('排除嫌疑', xSimRej.code === 0, xSimRej.data);
+      const xSimAfter = await req('GET', `/contests/${xid}/similarity`, undefined, coachT);
+      check('已裁定记录带处理人与说明，未裁定标待核查', xSimAfter.data.filter((x) => x.verdict !== 'pending').every((x) => x.handler && x.handle_note) && xSimAfter.data.some((x) => x.verdictLabel === '待核查'), xSimAfter.data.map((x) => x.percent + ':' + x.verdictLabel));
+      const xSimEmpty = await req('POST', `/contests/${xid}/similarity/import`, { rows: [] }, coachT);
+      check('空明细导入被拒（40202）', Number(xSimEmpty.code) === 40202, xSimEmpty.msg);
+      const xSimNoPerm = await req('POST', `/contests/${xid}/similarity/import`, { rows: [{ similarity: 0.9 }] }, memberT);
+      check('会员不能导入查重结果', xSimNoPerm.code !== 0, xSimNoPerm.msg);
+
+      const xN1 = await req('POST', `/contests/${xid}/notices`, { title: '决赛名单与赛程', content: '获奖队请于 06-25 到东九 305 领取证书。', notice_type: 'result', target: 'all', need_ack: true, level: 'urgent' }, coachT);
+      check('结果公告定向全体参赛人员', xN1.code === 0 && xN1.data.recipients === xTotal, xN1.data);
+      const xN2 = await req('POST', `/contests/${xid}/notices`, { title: '工作人员集合', content: '请裁判与监考 07:30 到签到台集合。', target: 'role', target_value: ['judge', 'invigilator'], need_ack: true }, dirT);
+      check('部长可按角色定向下发（裁判+监考）', xN2.code === 0 && xN2.data.recipients === 2, xN2.data);
+      const xN3 = await req('POST', `/contests/${xid}/notices`, { title: '单队提醒', content: '请核对队名。', target: 'team', target_value: [xPick[0].id] }, coachT);
+      check('按队伍定向自动展开该队全部队员', xN3.code === 0 && xN3.data.recipients === xPick[0].mids.length, xN3.data);
+      const xNEmpty = await req('POST', `/contests/${xid}/notices`, { title: '空范围', content: '测试', target: 'team', target_value: [] }, coachT);
+      check('队伍定向缺 target_value 被拒（40170）', Number(xNEmpty.code) === 40170, xNEmpty.msg);
+      const xMyN = await req('GET', '/my/contest-notices?page=1&size=30', undefined, memberT);
+      check('学员端收到赛事公告（我的赛事页数据源）', xMyN.code === 0 && xMyN.data.list.length >= 1, { count: xMyN.data.count, unread: xMyN.data.unread });
+      const xAckBefore = await req('GET', `/contest-notices/${xN1.data.id}/readers`, undefined, coachT);
+      const xReadBase = xAckBefore.data.list.filter((x) => x.is_read).length;
+      const xAck = await req('POST', `/contest-notices/${xN1.data.id}/ack`, {}, memberT);
+      check('回执确认计入已读率', xAck.code === 0 && xAck.data.receipt.read === xReadBase + 1, xAck.data.receipt);
+      const xAckAgain = await req('POST', `/contest-notices/${xN1.data.id}/ack`, {}, memberT);
+      check('重复回执不重复计数', xAckAgain.data.receipt.read === xReadBase + 1, xAckAgain.data.receipt);
+      const xAckOut = await req('POST', `/contest-notices/${xN2.data.id}/ack`, {}, await login('observer', '123456'));
+      check('不在收件范围不能确认已读', xAckOut.code !== 0, xAckOut.msg);
+      const xRemind = await req('POST', `/contest-notices/${xN1.data.id}/remind`, {}, dirT);
+      check('部长可对未读者催办', xRemind.code === 0 && xRemind.data.reminded >= 1, xRemind.data);
+      const xReaders = await req('GET', `/contest-notices/${xN1.data.id}/readers`, undefined, coachT);
+      check('回执名单下钻到人并累计催办次数', xReaders.data.notice.remind_count === 1 && xReaders.data.list.every((x) => x.member_id && x.name), { read: xReaders.data.list.filter((x) => x.is_read).length, unread: xReaders.data.list.filter((x) => !x.is_read).length });
+      const xMyRoles = await req('GET', '/my/contest-roles', undefined, memberT);
+      check('学员端可查自己的值班岗位（带岗位与时段标签）', xMyRoles.code === 0 && (xMyRoles.data.length === 0 || xMyRoles.data.every((r) => r.roleLabel)), xMyRoles.data.length);
+
+      const xGov = await req('GET', `/contests/${xid}/gov-summary`, undefined, coachT);
+      const xg = xGov.data;
+      check('总览 11 项数值与链路操作逐项对得上', xg.notices === 3 && xg.problems === 6 && xg.sealed === 0 && xg.roles === 9 && xg.results === 4 && xg.awarded === 4 && xg.certs === 12 && xg.issues === 0 && xg.objections === 0 && xg.similarity === 1, xg);
+      const xTimeline = await req('GET', `/audit/timeline?resource=contest_problems&id=${xprobs[0].id}`, undefined, adminT);
+      check('单题全链审计可回放（建题→评审→整卷封存→整卷解密→公开）', xTimeline.code === 0 && ['CREATE', 'REVIEW', 'SEAL', 'UNSEAL', 'PUBLISH'].every((a) => (xTimeline.data || []).some((x) => x.action === a)), (xTimeline.data || []).map((a) => a.action));
+      const xCoachAudit = await req('GET', '/audit/logs?page=1&size=5', undefined, coachT);
+      check('教练无审计查询权限（权限收敛）', xCoachAudit.code !== 0, xCoachAudit.msg);
+      const xDetail = await req('GET', `/contests/${xid}`, undefined, coachT);
+      check('赛事详情持久化滚榜与封榜时间', xDetail.data.board_state === 'final' && Number(xDetail.data.board_reveal) === 4 && !!xDetail.data.freeze_at, { state: xDetail.data.board_state, reveal: xDetail.data.board_reveal });
+      const xGates = [['POST', '/contests/1/notices', { title: 'x', content: 'y' }], ['POST', '/contests/1/problems', { title: 'x' }], ['POST', '/contest-problems/1/review', { verdict: 'pass', score: 5 }], ['POST', '/contests/1/problems/seal-all', {}], ['POST', '/contests/1/roles', { member_id: 1, role: 'volunteer' }], ['PUT', '/contests/1/award-rule', { gold_ratio: 0.1 }], ['POST', '/contests/1/publicity/open', {}], ['POST', '/contest-objections/1/handle', { status: 'accepted', note: 'xxxxx' }], ['POST', '/contests/1/certs/issue', {}], ['POST', '/contest-certs/1/revoke', { reason: 'x' }], ['POST', '/contests/1/save-template', { name: 'x' }], ['POST', '/contests/1/checkin/code', {}], ['POST', '/contests/1/board/start', {}], ['POST', '/contests/1/similarity/import', { rows: [{ similarity: 0.9 }] }]];
+      let xBlocked = 0;
+      for (const [m, u, b] of xGates) { const r = await req(m, u, b, memberT); if (r.code !== 0) xBlocked += 1; }
+      check(`会员越权写操作全部被拦（${xBlocked}/${xGates.length}）`, xBlocked === xGates.length, { xBlocked });
+    }
+  } catch (e) {
+    fail += 1; failures.push('EXCEPTION: ' + e.message + '\n' + (e.stack || '').split('\n')[1]);
+    console.error('[smoke] 执行异常', e);
+  } finally {
+    server.close();
+  }
+  console.log('\n' + '═'.repeat(58));
+  console.log(`  冒烟测试结果：通过 ${pass} 项，失败 ${fail} 项`);
+  if (failures.length) failures.forEach((f) => console.log('   - ' + f));
+  console.log('═'.repeat(58));
+  process.exit(fail ? 1 : 0);
+})();

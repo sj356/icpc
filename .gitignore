@@ -1,0 +1,48 @@
+# ---------------------------------------------------------------------------
+# ICPC 协会管理系统 · 版本控制忽略清单
+# 原则：只提交「源码 + 建表脚本 + 文档 + 可再生成的接口清单」，
+#      运行期产物（数据库、密钥、日志、探针转储）一律不进仓库。
+# ---------------------------------------------------------------------------
+
+# 依赖：npm install 即可复原（仅 express + cors）
+node_modules/
+
+# 运行期数据库（node:sqlite 建在 backend/data 下，含演示数据与测试库）
+# 用 ** 兜住任意层级：早期开发时在 backend/src/data 也留下过一份废弃库，同样不入库
+# 重建方式：cd backend && npm run reset
+**/data/*.db
+**/data/*.db-wal
+**/data/*.db-shm
+**/data/*.db-journal
+**/data/*.bak
+
+# HMAC/会话签名密钥：首次启动由 src/core/auth.js 自动生成，泄露即可伪造 token
+**/data/secret.key
+
+# 服务运行日志
+**/data/*.log
+*.log
+npm-debug.log*
+
+# 接口形状探针的原始返回转储（可用 node test/probe.js 重新生成，体积大且含大量样例数据）
+**/data/probe*.txt
+**/data/probe*.js
+**/data/p4.js
+
+# 本地调试目录与临时文件
+.probe/
+*.tmp
+*.swp
+
+# 编辑器 / 操作系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ---------------------------------------------------------------------------
+# 明确保留（不加忽略）：
+#   backend/data/routes.txt        417 条接口清单，README 第 7 节以此对账
+#   backend/sql/schema-mysql.sql   MySQL 同构 DDL
+#   backend/test/**                冒烟与工具脚本
+# ---------------------------------------------------------------------------

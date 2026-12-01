@@ -1,0 +1,1879 @@
+-- =============================================================================
+-- ICPC 协会管理系统 · MySQL 8.0 同构 DDL（由 SQLite 运行库自动镜像生成）
+-- 生成脚本：backend/test/mysql-ddl.js      源结构：backend/src/migrations/001_init.sql
+-- 表 89 张 / 索引 46 条 / 域 12 个
+--
+-- 与运行库（node:sqlite）的对应关系与差异：
+--   1) 表名、列名、默认值、索引名完全一致；仅做类型收敛：
+--      INTEGER→INT/BIGINT/TINYINT，REAL→DECIMAL(10,2)/DOUBLE，
+--      TEXT→VARCHAR(64|128|255)/TEXT，*_date→DATE，*_at/*_time→DATETIME。
+--   2) 主键统一为 BIGINT UNSIGNED NOT NULL AUTO_INCREMENT
+--      （SQLite 写法为 INTEGER PRIMARY KEY AUTOINCREMENT）。
+--   3) 原库不声明外键，关联完整性由服务层事务校验（见 src/modules/*.js），
+--      本文件保持同构；如需数据库级外键，按 *_id 列自行补 FOREIGN KEY 即可。
+--   4) 全表保留审计字段 created_by/created_at/updated_by/updated_at 与逻辑删除位 is_deleted，
+--      所有查询均带 is_deleted=0 条件，删除为软删，满足课程要求的可追溯性。
+--   5) 枚举取值集中在 src/core/dict.js（字典表 sys_dict 同步一份），前后端共用同一套编码。
+--
+-- 用法：
+--   mysql -uroot -p -e "CREATE DATABASE icpc DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+--   mysql -uroot -p icpc < sql/schema-mysql.sql
+-- =============================================================================
+
+SET NAMES utf8mb4;
+SET FOREIGN_KEY_CHECKS = 0;
+
+-- ┌────────────────────────────────────────────────────────────
+-- │ 考核域（asm_*）：考核规则 / 考核记录 / 观察名单 / 奖惩登记 / 学期注册　4 张表
+-- └────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS `asm_observation` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `term_code` VARCHAR(64),
+  `reason` TEXT,
+  `start_at` DATETIME,
+  `end_at` DATETIME,
+  `status` VARCHAR(64) DEFAULT 'ongoing',
+  `reviewer` VARCHAR(255),
+  `conclusion` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='考核域｜考核规则 / 考核记录 / 观察名单 / 奖惩登记 / 学期注册';
+
+CREATE TABLE IF NOT EXISTS `asm_record` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `term_code` VARCHAR(64),
+  `rule_id` BIGINT,
+  `attendance_score` DECIMAL(10,2),
+  `task_score` DECIMAL(10,2),
+  `monthly_test_score` DECIMAL(10,2),
+  `season_score` DECIMAL(10,2),
+  `auto_total` DECIMAL(10,2),
+  `manual_adjust` DECIMAL(10,2),
+  `adjust_reason` TEXT,
+  `final_total` DECIMAL(10,2),
+  `grade` VARCHAR(64),
+  `result` VARCHAR(64),
+  `status` VARCHAR(64) DEFAULT 'draft',
+  `detail` TEXT,
+  `published_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='考核域｜考核规则 / 考核记录 / 观察名单 / 奖惩登记 / 学期注册';
+
+CREATE TABLE IF NOT EXISTS `asm_reward_punish` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `type` VARCHAR(64) NOT NULL,
+  `code` VARCHAR(64),
+  `title` VARCHAR(255),
+  `content` TEXT,
+  `evidence` TEXT,
+  `score_extra` DOUBLE DEFAULT 0,
+  `in_composite_eval` INT DEFAULT 0,
+  `status` VARCHAR(64) DEFAULT 'pending',
+  `applicant` VARCHAR(255),
+  `reviewer` VARCHAR(255),
+  `reviewed_at` DATETIME,
+  `publicity_end` VARCHAR(255),
+  `revoked_reason` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  `camp_id` BIGINT,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='考核域｜考核规则 / 考核记录 / 观察名单 / 奖惩登记 / 学期注册';
+
+CREATE TABLE IF NOT EXISTS `asm_rule` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) UNIQUE,
+  `name` VARCHAR(128),
+  `term_code` VARCHAR(64),
+  `items` TEXT,
+  `weights` VARCHAR(255),
+  `pass_line` DOUBLE DEFAULT 60,
+  `public_days` INT DEFAULT 3,
+  `enabled` TINYINT DEFAULT 1,
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='考核域｜考核规则 / 考核记录 / 观察名单 / 奖惩登记 / 学期注册';
+
+-- ┌────────────────────────────────────────────────────────────
+-- │ 集训域（camp_*）：营期 / 报名 / 课表 / 阶段测评 / 结营小结　13 张表
+-- └────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS `camp_camp` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) UNIQUE,
+  `name` VARCHAR(128) NOT NULL,
+  `camp_type` VARCHAR(64) DEFAULT 'winter',
+  `plan_id` BIGINT,
+  `start_date` DATE,
+  `end_date` DATE,
+  `location` VARCHAR(255),
+  `on_campus` INT DEFAULT 1,
+  `quota` INT DEFAULT 30,
+  `status` VARCHAR(64) DEFAULT 'planning',
+  `teacher_member_id` BIGINT,
+  `goal` TEXT,
+  `closing_report` VARCHAR(255),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  `current_version` INT DEFAULT 0,
+  `template_from` INT,
+  `checkin_slots` VARCHAR(255),
+  `intensity` VARCHAR(255) DEFAULT 'standard',
+  `room` VARCHAR(255),
+  `contact_note` TEXT,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='集训域｜营期 / 报名 / 课表 / 阶段测评 / 结营小结';
+
+CREATE TABLE IF NOT EXISTS `camp_course_feedback` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `camp_id` BIGINT NOT NULL,
+  `schedule_id` BIGINT,
+  `member_id` BIGINT NOT NULL,
+  `teacher_member_id` BIGINT,
+  `course_topic` VARCHAR(255),
+  `rating` INT DEFAULT 3,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='集训域｜营期 / 报名 / 课表 / 阶段测评 / 结营小结';
+
+CREATE TABLE IF NOT EXISTS `camp_leave` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `camp_id` BIGINT NOT NULL,
+  `member_id` BIGINT NOT NULL,
+  `leave_type` VARCHAR(64) DEFAULT 'affair',
+  `end_date` DATE NOT NULL,
+  `slots` VARCHAR(255),
+  `evidence` TEXT,
+  `approve_at` DATETIME,
+  `approve_note` TEXT,
+  `cancel_at` DATETIME,
+  `cancel_note` TEXT,
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='集训域｜营期 / 报名 / 课表 / 阶段测评 / 结营小结';
+
+CREATE TABLE IF NOT EXISTS `camp_material` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `camp_id` BIGINT NOT NULL,
+  `code` VARCHAR(64),
+  `name` VARCHAR(128) NOT NULL,
+  `mat_type` VARCHAR(64) DEFAULT 'book',
+  `unit` VARCHAR(255) DEFAULT '件',
+  `qty_total` INT DEFAULT 0,
+  `qty_issued` INT DEFAULT 0,
+  `place` VARCHAR(255),
+  `status` VARCHAR(64) DEFAULT 'in_stock',
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='集训域｜营期 / 报名 / 课表 / 阶段测评 / 结营小结';
+
+CREATE TABLE IF NOT EXISTS `camp_material_record` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `material_id` BIGINT NOT NULL,
+  `camp_id` BIGINT NOT NULL,
+  `member_id` BIGINT NOT NULL,
+  `action` VARCHAR(64) DEFAULT 'borrow',
+  `borrow_at` DATETIME,
+  `due_date` DATE,
+  `return_at` DATETIME,
+  `item_condition` VARCHAR(255) DEFAULT 'good',
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='集训域｜营期 / 报名 / 课表 / 阶段测评 / 结营小结';
+
+CREATE TABLE IF NOT EXISTS `camp_member_extra` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `camp_id` BIGINT NOT NULL,
+  `member_id` BIGINT NOT NULL,
+  `room_no` VARCHAR(255),
+  `bed_no` VARCHAR(255),
+  `live_type` VARCHAR(64) DEFAULT 'dorm',
+  `emergency_phone` VARCHAR(255),
+  `emergency_relation` VARCHAR(255),
+  `health_note` TEXT,
+  `diet_note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='集训域｜营期 / 报名 / 课表 / 阶段测评 / 结营小结';
+
+CREATE TABLE IF NOT EXISTS `camp_notice` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `camp_id` BIGINT NOT NULL,
+  `title` VARCHAR(255) NOT NULL,
+  `content` TEXT NOT NULL,
+  `target` VARCHAR(255) DEFAULT 'all',
+  `published_at` DATETIME,
+  `read_count` INT DEFAULT 0,
+  `total_count` INT DEFAULT 0,
+  `remind_count` INT DEFAULT 0,
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='集训域｜营期 / 报名 / 课表 / 阶段测评 / 结营小结';
+
+CREATE TABLE IF NOT EXISTS `camp_plan_version` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `camp_id` BIGINT NOT NULL,
+  `version_no` INT NOT NULL,
+  `title` VARCHAR(255),
+  `change_note` TEXT,
+  `snapshot` TEXT NOT NULL,
+  `is_template` TINYINT DEFAULT 0,
+  `template_name` VARCHAR(128),
+  `used_count` INT DEFAULT 0,
+  `published_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='集训域｜营期 / 报名 / 课表 / 阶段测评 / 结营小结';
+
+CREATE TABLE IF NOT EXISTS `camp_safety_report` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `camp_id` BIGINT NOT NULL,
+  `member_id` BIGINT,
+  `report_type` VARCHAR(64) DEFAULT 'outing',
+  `occur_time` DATETIME,
+  `place` VARCHAR(255),
+  `companion` VARCHAR(255),
+  `contact` VARCHAR(255),
+  `content` TEXT NOT NULL,
+  `risk_level` VARCHAR(64) DEFAULT 'low',
+  `handled_at` DATETIME,
+  `handle_note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='集训域｜营期 / 报名 / 课表 / 阶段测评 / 结营小结';
+
+CREATE TABLE IF NOT EXISTS `camp_schedule` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `camp_id` BIGINT NOT NULL,
+  `day_no` INT,
+  `camp_date` DATE,
+  `start_time` DATETIME,
+  `end_time` DATETIME,
+  `course_type` VARCHAR(64) DEFAULT 'train',
+  `topic` VARCHAR(255),
+  `teacher_member_id` BIGINT,
+  `room` VARCHAR(255),
+  `conflict` INT DEFAULT 0,
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='集训域｜营期 / 报名 / 课表 / 阶段测评 / 结营小结';
+
+CREATE TABLE IF NOT EXISTS `camp_signup` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `camp_id` BIGINT NOT NULL,
+  `member_id` BIGINT NOT NULL,
+  `apply_reason` TEXT,
+  `leave_declare` TEXT,
+  `parent_consent_ref` VARCHAR(255),
+  `internship_info` TEXT,
+  `conflict_warning` VARCHAR(255),
+  `status` VARCHAR(64) DEFAULT 'pending',
+  `approved_by` VARCHAR(255),
+  `approved_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  `reject_reason` TEXT,
+  `waitlist_pos` INT,
+  `tier` VARCHAR(255),
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='集训域｜营期 / 报名 / 课表 / 阶段测评 / 结营小结';
+
+CREATE TABLE IF NOT EXISTS `camp_stage_test` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `camp_id` BIGINT NOT NULL,
+  `name` VARCHAR(128),
+  `test_date` DATE,
+  `task_id` BIGINT,
+  `avg_score` DECIMAL(10,2),
+  `pass_rate` DECIMAL(10,2),
+  `stats` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='集训域｜营期 / 报名 / 课表 / 阶段测评 / 结营小结';
+
+CREATE TABLE IF NOT EXISTS `camp_summary` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `camp_id` BIGINT NOT NULL,
+  `member_id` BIGINT NOT NULL,
+  `attendance_rate` DECIMAL(10,2),
+  `task_done_rate` DECIMAL(10,2),
+  `test_score` DECIMAL(10,2),
+  `rank_in_camp` INT,
+  `conclusion` TEXT,
+  `certificate_issued` INT DEFAULT 0,
+  `comment` VARCHAR(255),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='集训域｜营期 / 报名 / 课表 / 阶段测评 / 结营小结';
+
+-- ┌────────────────────────────────────────────────────────────
+-- │ 赛事域（ct_*）：赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账　18 张表
+-- └────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS `ct_award_rule` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT NOT NULL,
+  `gold_ratio` DOUBLE DEFAULT 0.1,
+  `silver_ratio` DOUBLE DEFAULT 0.2,
+  `bronze_ratio` DOUBLE DEFAULT 0.3,
+  `honorable_ratio` DOUBLE DEFAULT 0,
+  `min_teams` INT DEFAULT 6,
+  `score_silver` DOUBLE DEFAULT 6,
+  `score_bronze` DOUBLE DEFAULT 5,
+  `score_honorable` DOUBLE DEFAULT 3,
+  `note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_cert` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT NOT NULL,
+  `result_id` BIGINT,
+  `member_id` BIGINT NOT NULL,
+  `team_id` BIGINT,
+  `award` VARCHAR(255),
+  `verify_code` VARCHAR(64) NOT NULL,
+  `qr_payload` VARCHAR(255),
+  `issued_by` VARCHAR(255),
+  `download_count` INT DEFAULT 0,
+  `status` VARCHAR(64) DEFAULT 'issued',
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_checkin` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT NOT NULL,
+  `member_id` BIGINT NOT NULL,
+  `team_id` BIGINT,
+  `method` VARCHAR(255) DEFAULT 'manual',
+  `station` VARCHAR(255),
+  `status` VARCHAR(64) DEFAULT 'present',
+  `operator` VARCHAR(255),
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_checkin_code` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT NOT NULL,
+  `code` VARCHAR(64) NOT NULL,
+  `expire_at` DATETIME,
+  `issued_by` VARCHAR(255),
+  `issued_at` DATETIME,
+  `used_count` INT DEFAULT 0,
+  `status` VARCHAR(64) DEFAULT 'active',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_contest` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) UNIQUE,
+  `name` VARCHAR(128) NOT NULL,
+  `contest_type` VARCHAR(64) DEFAULT 'xcpc_online',
+  `organizer` VARCHAR(255),
+  `start_date` DATE,
+  `end_date` DATE,
+  `location` VARCHAR(255),
+  `registration_deadline` VARCHAR(255),
+  `team_quota` INT DEFAULT 10,
+  `fee_per_team` DOUBLE DEFAULT 0,
+  `is_paid_school` TINYINT DEFAULT 0,
+  `need_voucher` INT DEFAULT 1,
+  `status` VARCHAR(64) DEFAULT 'announce',
+  `result_summary` TEXT,
+  `notice` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  `board_state` VARCHAR(255) DEFAULT 'idle',
+  `board_reveal` INT DEFAULT 0,
+  `freeze_at` DATETIME,
+  `public_rank` INT DEFAULT 1,
+  `template_id` BIGINT,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_fee_record` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT,
+  `registration_id` BIGINT,
+  `member_id` BIGINT,
+  `item` VARCHAR(255),
+  `amount` DOUBLE,
+  `invoice_no` VARCHAR(255),
+  `attachment_ref` VARCHAR(255),
+  `standard` VARCHAR(255),
+  `status` VARCHAR(64) DEFAULT 'pending',
+  `reviewer` VARCHAR(255),
+  `reviewed_at` DATETIME,
+  `finance_voucher` VARCHAR(255),
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_issue` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT NOT NULL,
+  `registration_id` BIGINT,
+  `member_id` BIGINT,
+  `team_id` BIGINT,
+  `issue_type` VARCHAR(64) DEFAULT 'other',
+  `description` TEXT,
+  `evidence` TEXT,
+  `problem_code` VARCHAR(64),
+  `status` VARCHAR(64) DEFAULT 'open',
+  `resolution` VARCHAR(255),
+  `resolved_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_notice` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT NOT NULL,
+  `title` VARCHAR(255) NOT NULL,
+  `content` TEXT NOT NULL,
+  `notice_type` VARCHAR(64) DEFAULT 'normal',
+  `published_at` DATETIME,
+  `read_count` INT DEFAULT 0,
+  `total_count` INT DEFAULT 0,
+  `remind_count` INT DEFAULT 0,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_objection` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `publicity_id` BIGINT,
+  `contest_id` BIGINT NOT NULL,
+  `result_id` BIGINT,
+  `member_id` BIGINT,
+  `team_id` BIGINT,
+  `reason` TEXT NOT NULL,
+  `evidence` TEXT,
+  `status` VARCHAR(64) DEFAULT 'pending',
+  `handle_note` TEXT,
+  `handled_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_problem` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT NOT NULL,
+  `code` VARCHAR(64),
+  `source` VARCHAR(64) DEFAULT 'collect',
+  `proposer_name` VARCHAR(128),
+  `difficulty` VARCHAR(255) DEFAULT '2',
+  `knowledge` VARCHAR(255),
+  `data_ref` VARCHAR(255),
+  `solution_ref` VARCHAR(255),
+  `unseal_at` DATETIME,
+  `review_round` INT DEFAULT 0,
+  `avg_score` DECIMAL(10,2),
+  `qb_problem_id` BIGINT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_problem_review` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `problem_id` BIGINT NOT NULL,
+  `round_no` INT DEFAULT 1,
+  `reviewer_member_id` BIGINT,
+  `reviewer` VARCHAR(255),
+  `verdict` VARCHAR(255) DEFAULT 'pass',
+  `comment` VARCHAR(255),
+  `reviewed_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_proposer` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `expertise` VARCHAR(255),
+  `nda_at` DATETIME,
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_publicity` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT NOT NULL,
+  `scope` VARCHAR(255) DEFAULT 'results',
+  `end_at` DATETIME,
+  `status` VARCHAR(64) DEFAULT 'open',
+  `handled_count` INT DEFAULT 0,
+  `publisher` VARCHAR(255),
+  `published_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_registration` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT NOT NULL,
+  `team_id` BIGINT,
+  `member_id` BIGINT,
+  `snapshot` TEXT,
+  `apply_status` VARCHAR(64) DEFAULT 'pending',
+  `fee_amount` DECIMAL(10,2) DEFAULT 0,
+  `fee_paid` INT DEFAULT 0,
+  `voucher_no` VARCHAR(255),
+  `travel_plan` VARCHAR(255),
+  `submitted_by` VARCHAR(255),
+  `approved_by` VARCHAR(255),
+  `approved_at` DATETIME,
+  `reject_reason` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_result` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT NOT NULL,
+  `team_id` BIGINT,
+  `member_id` BIGINT,
+  `rank_no` INT,
+  `solved_count` INT,
+  `penalty` INT,
+  `medal` VARCHAR(255),
+  `score` DECIMAL(10,2),
+  `archived_at` DATETIME,
+  `note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  `award_source` VARCHAR(64),
+  `cert_id` BIGINT,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_role` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT NOT NULL,
+  `member_id` BIGINT NOT NULL,
+  `role` VARCHAR(64) DEFAULT 'volunteer',
+  `slot` VARCHAR(255),
+  `status` VARCHAR(64) DEFAULT 'assigned',
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_similarity` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `contest_id` BIGINT NOT NULL,
+  `team_a_id` BIGINT,
+  `team_b_id` BIGINT,
+  `member_a_id` BIGINT,
+  `member_b_id` BIGINT,
+  `problem_code` VARCHAR(64),
+  `similarity` DOUBLE,
+  `tool` VARCHAR(255) DEFAULT 'external',
+  `handle_note` TEXT,
+  `handled_at` DATETIME,
+  `imported_by` VARCHAR(255),
+  `imported_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+CREATE TABLE IF NOT EXISTS `ct_template` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(128) NOT NULL,
+  `contest_type` VARCHAR(64) DEFAULT 'campus',
+  `payload` TEXT NOT NULL,
+  `from_contest_id` BIGINT,
+  `used_count` INT DEFAULT 0,
+  `is_public` TINYINT DEFAULT 1,
+  `note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+-- ┌────────────────────────────────────────────────────────────
+-- │ 会员域（mem_*）：会员档案 / 招新流程 / 异动 / 申诉 / 电子会员证　7 张表
+-- └────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS `mem_appeal` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT,
+  `target_type` VARCHAR(64) NOT NULL,
+  `target_id` BIGINT,
+  `reason` TEXT,
+  `evidence` TEXT,
+  `applicant` VARCHAR(255),
+  `handler` VARCHAR(255),
+  `handle_opinion` VARCHAR(255),
+  `handle_result` VARCHAR(64),
+  `status` VARCHAR(64) DEFAULT 'pending',
+  `deadline` DATETIME,
+  `handled_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='会员域｜会员档案 / 招新流程 / 异动 / 申诉 / 电子会员证';
+
+CREATE TABLE IF NOT EXISTS `mem_apply` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `apply_no` VARCHAR(255) UNIQUE,
+  `name` VARCHAR(128),
+  `student_no` VARCHAR(255) COMMENT '学号（按角色数据范围脱敏展示）',
+  `college` VARCHAR(255),
+  `major` VARCHAR(255),
+  `grade` VARCHAR(64),
+  `phone` VARCHAR(255),
+  `email` VARCHAR(255),
+  `direction` VARCHAR(255),
+  `source` VARCHAR(64),
+  `self_intro` VARCHAR(255),
+  `stage` VARCHAR(255) DEFAULT 'submitted',
+  `first_review_by` VARCHAR(255),
+  `first_review_opinion` VARCHAR(255),
+  `first_review_at` DATETIME,
+  `written_score` DECIMAL(10,2),
+  `interview_score` DECIMAL(10,2),
+  `total_score` DECIMAL(10,2),
+  `rank_no` INT,
+  `duplicate_flag` TINYINT DEFAULT 0,
+  `publicity_round` VARCHAR(255),
+  `publicity_start` VARCHAR(255),
+  `publicity_end` VARCHAR(255),
+  `objection` VARCHAR(255),
+  `confirm_at` DATETIME,
+  `fee_paid` INT DEFAULT 0,
+  `member_id` BIGINT,
+  `reject_reason` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='会员域｜会员档案 / 招新流程 / 异动 / 申诉 / 电子会员证';
+
+CREATE TABLE IF NOT EXISTS `mem_apply_log` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `apply_id` BIGINT NOT NULL,
+  `node` VARCHAR(64),
+  `operator` VARCHAR(255),
+  `action` VARCHAR(64),
+  `opinion` VARCHAR(255),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='会员域｜会员档案 / 招新流程 / 异动 / 申诉 / 电子会员证';
+
+CREATE TABLE IF NOT EXISTS `mem_cert` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `cert_no` VARCHAR(255) UNIQUE,
+  `cert_type` VARCHAR(64) DEFAULT 'electronic',
+  `qr_payload` VARCHAR(255),
+  `issued_at` DATETIME,
+  `revoked_at` DATETIME,
+  `download_count` INT DEFAULT 0,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='会员域｜会员档案 / 招新流程 / 异动 / 申诉 / 电子会员证';
+
+CREATE TABLE IF NOT EXISTS `mem_change` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `change_type` VARCHAR(64) NOT NULL,
+  `reason_type` VARCHAR(64),
+  `reason` TEXT,
+  `evidence` TEXT,
+  `applicant` VARCHAR(255),
+  `director_review_by` VARCHAR(255),
+  `approve_by` VARCHAR(255),
+  `approved_at` DATETIME,
+  `appeal_deadline` VARCHAR(255),
+  `status` VARCHAR(64) DEFAULT 'pending',
+  `permission_revoked` INT DEFAULT 0,
+  `asset_returned` INT DEFAULT 0,
+  `archived_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='会员域｜会员档案 / 招新流程 / 异动 / 申诉 / 电子会员证';
+
+CREATE TABLE IF NOT EXISTS `mem_member` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) UNIQUE,
+  `name` VARCHAR(128) NOT NULL,
+  `student_no` VARCHAR(255) COMMENT '学号（按角色数据范围脱敏展示）',
+  `college` VARCHAR(255),
+  `major` VARCHAR(255),
+  `grade` VARCHAR(64),
+  `class_name` VARCHAR(128),
+  `phone` VARCHAR(255),
+  `email` VARCHAR(255),
+  `qq` VARCHAR(255),
+  `avatar` VARCHAR(255),
+  `gender` VARCHAR(255),
+  `member_type` VARCHAR(64) DEFAULT 'observer',
+  `member_status` VARCHAR(64) DEFAULT 'probation',
+  `dept_id` BIGINT,
+  `position_code` VARCHAR(64),
+  `direction` VARCHAR(255),
+  `rating` VARCHAR(255),
+  `tags` VARCHAR(255),
+  `join_at` DATETIME,
+  `probation_end_at` DATETIME,
+  `school_status` VARCHAR(64) DEFAULT 'studying',
+  `emergency_contact` VARCHAR(255),
+  `emergency_phone` VARCHAR(255),
+  `withdraw_reason` TEXT,
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  `tier` VARCHAR(255) DEFAULT 'rookie',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='会员域｜会员档案 / 招新流程 / 异动 / 申诉 / 电子会员证';
+
+CREATE TABLE IF NOT EXISTS `mem_term_register` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `term_code` VARCHAR(64) NOT NULL,
+  `status` VARCHAR(64) DEFAULT 'active',
+  `is_auto` TINYINT DEFAULT 0,
+  `registered_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='会员域｜会员档案 / 招新流程 / 异动 / 申诉 / 电子会员证';
+
+-- ┌────────────────────────────────────────────────────────────
+-- │ 通知域（ntf_*）：站内消息 / 接收与已读 / 送达回执　1 张表
+-- └────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS `ntf_message` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `user_id` BIGINT,
+  `member_id` BIGINT,
+  `title` VARCHAR(255) NOT NULL,
+  `content` TEXT,
+  `msg_type` VARCHAR(64) DEFAULT 'system',
+  `biz_ref` VARCHAR(255),
+  `channel` VARCHAR(64) DEFAULT 'inner',
+  `is_read` TINYINT DEFAULT 0,
+  `read_at` DATETIME,
+  `sender` VARCHAR(255),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='通知域｜站内消息 / 接收与已读 / 送达回执';
+
+-- ┌────────────────────────────────────────────────────────────
+-- │ 组织域（org_*）：部门 / 岗位 / 届次 / 任命 / 换届交接　4 张表
+-- └────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS `org_appointment` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `position_code` VARCHAR(64),
+  `dept_id` BIGINT,
+  `term_code` VARCHAR(64),
+  `appointed_at` DATETIME,
+  `ended_at` DATETIME,
+  `handover_to_member_id` BIGINT,
+  `status` VARCHAR(64) DEFAULT 'active',
+  `operator` VARCHAR(255),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='组织域｜部门 / 岗位 / 届次 / 任命 / 换届交接';
+
+CREATE TABLE IF NOT EXISTS `org_dept` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) UNIQUE,
+  `name` VARCHAR(128) NOT NULL,
+  `parent_id` BIGINT DEFAULT 0,
+  `leader_member_id` BIGINT,
+  `duty` TEXT,
+  `established_at` DATETIME,
+  `status` VARCHAR(64) DEFAULT 'active',
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='组织域｜部门 / 岗位 / 届次 / 任命 / 换届交接';
+
+CREATE TABLE IF NOT EXISTS `org_position` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) UNIQUE,
+  `name` VARCHAR(128) NOT NULL,
+  `dept_id` BIGINT,
+  `level` INT DEFAULT 3,
+  `duty` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='组织域｜部门 / 岗位 / 届次 / 任命 / 换届交接';
+
+CREATE TABLE IF NOT EXISTS `org_term` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `term_code` VARCHAR(64) NOT NULL UNIQUE,
+  `year` VARCHAR(64),
+  `start_at` DATETIME,
+  `end_at` DATETIME,
+  `status` VARCHAR(64) DEFAULT 'running',
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='组织域｜部门 / 岗位 / 届次 / 任命 / 换届交接';
+
+-- ┌────────────────────────────────────────────────────────────
+-- │ 画像域（pf_*）：能力画像 / 个性化推题 / 协作风格量表　3 张表
+-- └────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS `pf_capability` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `term_code` VARCHAR(64),
+  `dims` VARCHAR(255),
+  `rating` VARCHAR(255),
+  `solved_count` INT DEFAULT 0,
+  `weak_points` VARCHAR(255),
+  `strong_points` VARCHAR(255),
+  `source` VARCHAR(64) DEFAULT 'auto',
+  `updated_period` VARCHAR(255),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='画像域｜能力画像 / 个性化推题 / 协作风格量表';
+
+CREATE TABLE IF NOT EXISTS `pf_mbti` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `term_code` VARCHAR(64),
+  `answers` TEXT,
+  `result_type` VARCHAR(64),
+  `dims` VARCHAR(255),
+  `interpreted` TEXT,
+  `source` VARCHAR(64) DEFAULT 'simplified',
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='画像域｜能力画像 / 个性化推题 / 协作风格量表';
+
+CREATE TABLE IF NOT EXISTS `pf_recommend` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `problem_id` BIGINT,
+  `knowledge_id` BIGINT,
+  `reason` TEXT,
+  `score` DECIMAL(10,2),
+  `status` VARCHAR(64) DEFAULT 'unseen',
+  `adopted_by` VARCHAR(255),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='画像域｜能力画像 / 个性化推题 / 协作风格量表';
+
+-- ┌────────────────────────────────────────────────────────────
+-- │ 题库域（qb_*）：知识点体系 / 题目 / 审核流水 / 题解 / 相似题　13 张表
+-- └────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS `qb_favorite` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `problem_id` BIGINT NOT NULL,
+  `group_name` VARCHAR(128) DEFAULT '默认收藏',
+  `note` TEXT,
+  `sort` INT DEFAULT 0,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='题库域｜知识点体系 / 题目 / 审核流水 / 题解 / 相似题';
+
+CREATE TABLE IF NOT EXISTS `qb_feedback` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `feedback_no` VARCHAR(255) UNIQUE,
+  `problem_id` BIGINT NOT NULL,
+  `member_id` BIGINT,
+  `reporter` VARCHAR(255),
+  `feedback_type` VARCHAR(64),
+  `description` TEXT,
+  `evidence` TEXT,
+  `status` VARCHAR(64) DEFAULT 'pending',
+  `handler` VARCHAR(255),
+  `handle_opinion` VARCHAR(255),
+  `fixed_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='题库域｜知识点体系 / 题目 / 审核流水 / 题解 / 相似题';
+
+CREATE TABLE IF NOT EXISTS `qb_knowledge` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) UNIQUE,
+  `name` VARCHAR(128) NOT NULL,
+  `parent_id` BIGINT DEFAULT 0,
+  `level` INT DEFAULT 1,
+  `path` TEXT,
+  `sort` INT DEFAULT 0,
+  `description` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  `status` VARCHAR(64) DEFAULT 'enabled',
+  `alias` VARCHAR(255),
+  `merged_into` INT DEFAULT 0,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='题库域｜知识点体系 / 题目 / 审核流水 / 题解 / 相似题';
+
+CREATE TABLE IF NOT EXISTS `qb_knowledge_prereq` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `knowledge_id` BIGINT NOT NULL,
+  `prereq_id` BIGINT NOT NULL,
+  `weight` INT DEFAULT 1,
+  `reason` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='题库域｜知识点体系 / 题目 / 审核流水 / 题解 / 相似题';
+
+CREATE TABLE IF NOT EXISTS `qb_mock_paper` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) UNIQUE,
+  `name` VARCHAR(128) NOT NULL,
+  `paper_type` VARCHAR(64) DEFAULT 'weekly',
+  `pick_mode` VARCHAR(255) DEFAULT 'manual',
+  `total_score` INT DEFAULT 0,
+  `duration_min` INT DEFAULT 120,
+  `freeze_after_min` INT DEFAULT 0,
+  `start_at` DATETIME,
+  `end_at` DATETIME,
+  `scope_dept_id` BIGINT,
+  `visibility` VARCHAR(255) DEFAULT 'internal',
+  `status` VARCHAR(64) DEFAULT 'draft',
+  `task_id` BIGINT,
+  `issue_note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  `camp_id` BIGINT,
+  `round_no` INT,
+  `standings_note` TEXT,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='题库域｜知识点体系 / 题目 / 审核流水 / 题解 / 相似题';
+
+CREATE TABLE IF NOT EXISTS `qb_mock_paper_item` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `paper_id` BIGINT NOT NULL,
+  `problem_id` BIGINT NOT NULL,
+  `sort` INT DEFAULT 0,
+  `score` INT DEFAULT 100,
+  `required` TINYINT DEFAULT 1,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='题库域｜知识点体系 / 题目 / 审核流水 / 题解 / 相似题';
+
+CREATE TABLE IF NOT EXISTS `qb_problem` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) UNIQUE,
+  `title` VARCHAR(255) NOT NULL,
+  `origin` VARCHAR(255) DEFAULT '原创',
+  `difficulty` VARCHAR(255) DEFAULT '2',
+  `judge_link` TEXT,
+  `time_limit_ms` INT DEFAULT 1000,
+  `memory_limit_mb` INT DEFAULT 256,
+  `statement` TEXT,
+  `input_desc` TEXT,
+  `output_desc` TEXT,
+  `sample_io` TEXT,
+  `hint` TEXT,
+  `tags` VARCHAR(255),
+  `status` VARCHAR(64) DEFAULT 'draft',
+  `submitter` VARCHAR(255),
+  `reviewer` VARCHAR(255),
+  `reviewed_at` DATETIME,
+  `reject_reason` TEXT,
+  `usage_count` INT DEFAULT 0,
+  `wrong_rate` DECIMAL(10,2) DEFAULT 0,
+  `similar_ref` INT DEFAULT 0,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  `suggest_difficulty` VARCHAR(255),
+  `calibrate_note` TEXT,
+  `calibrate_status` VARCHAR(64) DEFAULT 'none',
+  `calibrated_by` VARCHAR(255),
+  `calibrated_at` DATETIME,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='题库域｜知识点体系 / 题目 / 审核流水 / 题解 / 相似题';
+
+CREATE TABLE IF NOT EXISTS `qb_problem_knowledge` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `problem_id` BIGINT NOT NULL,
+  `knowledge_id` BIGINT NOT NULL,
+  `is_primary` TINYINT DEFAULT 0,
+  `sort` INT DEFAULT 0,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='题库域｜知识点体系 / 题目 / 审核流水 / 题解 / 相似题';
+
+CREATE TABLE IF NOT EXISTS `qb_problem_version` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `problem_id` BIGINT NOT NULL,
+  `version_no` INT DEFAULT 1,
+  `snapshot` TEXT,
+  `changed_fields` VARCHAR(255),
+  `reason` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='题库域｜知识点体系 / 题目 / 审核流水 / 题解 / 相似题';
+
+CREATE TABLE IF NOT EXISTS `qb_search_scheme` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `name` VARCHAR(128) NOT NULL,
+  `params` VARCHAR(255),
+  `is_public` TINYINT DEFAULT 0,
+  `use_count` INT DEFAULT 0,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='题库域｜知识点体系 / 题目 / 审核流水 / 题解 / 相似题';
+
+CREATE TABLE IF NOT EXISTS `qb_solution` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `problem_id` BIGINT NOT NULL,
+  `member_id` BIGINT,
+  `author` VARCHAR(255),
+  `lang` VARCHAR(255),
+  `content` TEXT,
+  `complexity` VARCHAR(255),
+  `likes` INT DEFAULT 0,
+  `status` VARCHAR(64) DEFAULT 'pending',
+  `reviewer` VARCHAR(255),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='题库域｜知识点体系 / 题目 / 审核流水 / 题解 / 相似题';
+
+CREATE TABLE IF NOT EXISTS `qb_testcase` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `problem_id` BIGINT NOT NULL,
+  `name` VARCHAR(128),
+  `input_text` TEXT,
+  `output_text` TEXT,
+  `is_sample` TINYINT DEFAULT 0,
+  `score` INT DEFAULT 0,
+  `description` TEXT,
+  `data_size` INT DEFAULT 0,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='题库域｜知识点体系 / 题目 / 审核流水 / 题解 / 相似题';
+
+CREATE TABLE IF NOT EXISTS `qb_wrong_book` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `problem_id` BIGINT NOT NULL,
+  `knowledge_id` BIGINT,
+  `wrong_count` INT DEFAULT 1,
+  `last_wrong_at` DATETIME,
+  `first_wrong_at` DATETIME,
+  `wrong_reason` TEXT,
+  `note` TEXT,
+  `source` VARCHAR(64) DEFAULT 'auto',
+  `is_mastered` TINYINT DEFAULT 0,
+  `mastered_at` DATETIME,
+  `retry_count` INT DEFAULT 0,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='题库域｜知识点体系 / 题目 / 审核流水 / 题解 / 相似题';
+
+-- ┌────────────────────────────────────────────────────────────
+-- │ 报表域（rpt_*）：报表模板 / 订阅　1 张表
+-- └────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS `rpt_saved` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) UNIQUE,
+  `name` VARCHAR(128) NOT NULL,
+  `dims` VARCHAR(255),
+  `sql_ref` VARCHAR(255),
+  `last_run_at` DATETIME,
+  `last_result` VARCHAR(64),
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='报表域｜报表模板 / 订阅';
+
+-- ┌────────────────────────────────────────────────────────────
+-- │ 系统域（sys_*）：账号 / 角色 / 权限 / 字典 / 参数 / 附件 / 操作审计　7 张表
+-- └────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS `sys_attachment` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `biz_type` VARCHAR(64) NOT NULL,
+  `biz_id` VARCHAR(255),
+  `file_name` VARCHAR(128),
+  `file_path` VARCHAR(255),
+  `mime` VARCHAR(255),
+  `size` INT,
+  `remark` TEXT,
+  `uploader` VARCHAR(255),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='系统域｜账号 / 角色 / 权限 / 字典 / 参数 / 附件 / 操作审计';
+
+CREATE TABLE IF NOT EXISTS `sys_audit` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `user_id` BIGINT,
+  `username` VARCHAR(255),
+  `real_name` VARCHAR(128),
+  `role_code` VARCHAR(64),
+  `action` VARCHAR(64),
+  `resource` VARCHAR(255),
+  `resource_id` VARCHAR(255),
+  `method` VARCHAR(255),
+  `path` TEXT,
+  `ip` VARCHAR(255),
+  `before_data` VARCHAR(255),
+  `after_data` VARCHAR(255),
+  `summary` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='系统域｜账号 / 角色 / 权限 / 字典 / 参数 / 附件 / 操作审计';
+
+CREATE TABLE IF NOT EXISTS `sys_dict` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `dict_type` VARCHAR(64) NOT NULL,
+  `dict_code` VARCHAR(64) NOT NULL,
+  `dict_label` VARCHAR(128) NOT NULL,
+  `parent_code` VARCHAR(64),
+  `ext` TEXT,
+  `sort` INT DEFAULT 0,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='系统域｜账号 / 角色 / 权限 / 字典 / 参数 / 附件 / 操作审计';
+
+CREATE TABLE IF NOT EXISTS `sys_perm` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `perm_code` VARCHAR(64) NOT NULL UNIQUE,
+  `perm_name` VARCHAR(128),
+  `domain` VARCHAR(255),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='系统域｜账号 / 角色 / 权限 / 字典 / 参数 / 附件 / 操作审计';
+
+CREATE TABLE IF NOT EXISTS `sys_role` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `role_code` VARCHAR(64) NOT NULL UNIQUE,
+  `role_name` VARCHAR(128) NOT NULL,
+  `scope` VARCHAR(255) DEFAULT 'org',
+  `description` TEXT,
+  `is_builtin` TINYINT DEFAULT 0,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='系统域｜账号 / 角色 / 权限 / 字典 / 参数 / 附件 / 操作审计';
+
+CREATE TABLE IF NOT EXISTS `sys_role_perm` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `role_code` VARCHAR(64) NOT NULL,
+  `perm_code` VARCHAR(64) NOT NULL,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='系统域｜账号 / 角色 / 权限 / 字典 / 参数 / 附件 / 操作审计';
+
+CREATE TABLE IF NOT EXISTS `sys_user` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `username` VARCHAR(255) NOT NULL UNIQUE,
+  `password_hash` VARCHAR(255) NOT NULL COMMENT '口令散列（scrypt，不落明文）',
+  `real_name` VARCHAR(128),
+  `member_id` BIGINT,
+  `role_code` VARCHAR(64) NOT NULL DEFAULT 'member',
+  `status` VARCHAR(64) NOT NULL DEFAULT 'active',
+  `last_login_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='系统域｜账号 / 角色 / 权限 / 字典 / 参数 / 附件 / 操作审计';
+
+-- ┌────────────────────────────────────────────────────────────
+-- │ 组队域（team_*）：队伍 / 成员席位 / 互补推荐 / 采纳　3 张表
+-- └────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS `team_member` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `team_id` BIGINT NOT NULL,
+  `member_id` BIGINT NOT NULL,
+  `seat` INT,
+  `role` VARCHAR(64) DEFAULT 'member',
+  `joined_at` DATETIME,
+  `left_at` DATETIME,
+  `status` VARCHAR(64) DEFAULT 'active',
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='组队域｜队伍 / 成员席位 / 互补推荐 / 采纳';
+
+CREATE TABLE IF NOT EXISTS `team_recommend` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `team_id` BIGINT,
+  `captain_member_id` BIGINT,
+  `candidate_member_id` BIGINT NOT NULL,
+  `score` DECIMAL(10,2),
+  `reasons` TEXT,
+  `adopted` TINYINT DEFAULT 0,
+  `operator` VARCHAR(255),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='组队域｜队伍 / 成员席位 / 互补推荐 / 采纳';
+
+CREATE TABLE IF NOT EXISTS `team_team` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) UNIQUE,
+  `name` VARCHAR(128) NOT NULL,
+  `team_type` VARCHAR(64) DEFAULT 'formal',
+  `contest_type` VARCHAR(64),
+  `captain_member_id` BIGINT,
+  `term_code` VARCHAR(64),
+  `status` VARCHAR(64) DEFAULT 'forming',
+  `match_score` DECIMAL(10,2),
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='组队域｜队伍 / 成员席位 / 互补推荐 / 采纳';
+
+-- ┌────────────────────────────────────────────────────────────
+-- │ 训练域（trn_*）：训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩　15 张表
+-- └────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS `trn_alert` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `rule_id` BIGINT,
+  `member_id` BIGINT NOT NULL,
+  `task_id` BIGINT,
+  `stage_id` BIGINT,
+  `alert_type` VARCHAR(64) NOT NULL,
+  `level` VARCHAR(64) DEFAULT 'warn',
+  `snapshot` TEXT,
+  `handled_at` DATETIME,
+  `handle_note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
+
+CREATE TABLE IF NOT EXISTS `trn_alert_rule` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(128) NOT NULL,
+  `rule_type` VARCHAR(64) NOT NULL,
+  `tier` VARCHAR(255),
+  `member_ids` VARCHAR(255),
+  `to_coach` INT DEFAULT 1,
+  `enabled` TINYINT DEFAULT 1,
+  `last_run_at` DATETIME,
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
+
+CREATE TABLE IF NOT EXISTS `trn_assignment` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `task_id` BIGINT NOT NULL,
+  `member_id` BIGINT NOT NULL,
+  `status` VARCHAR(64) DEFAULT 'pending',
+  `done_at` DATETIME,
+  `submit_count` INT DEFAULT 0,
+  `accepted_count` INT DEFAULT 0,
+  `score` DECIMAL(10,2),
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
+
+CREATE TABLE IF NOT EXISTS `trn_checkin` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `plan_id` BIGINT,
+  `task_id` BIGINT,
+  `member_id` BIGINT NOT NULL,
+  `member_name` VARCHAR(128),
+  `checkin_date` DATE,
+  `checkin_type` VARCHAR(64) DEFAULT 'train',
+  `status` VARCHAR(64) DEFAULT 'present',
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  `apply_status` VARCHAR(64) DEFAULT 'none',
+  `apply_reason` TEXT,
+  `apply_at` DATETIME,
+  `approver` VARCHAR(255),
+  `approve_at` DATETIME,
+  `approve_note` TEXT,
+  `want_status` VARCHAR(64),
+  `duration_min` INT DEFAULT 0,
+  `solved_count` INT,
+  `problem_note` TEXT,
+  `camp_id` BIGINT,
+  `slot` VARCHAR(255),
+  `checkin_code` VARCHAR(64),
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
+
+CREATE TABLE IF NOT EXISTS `trn_personal_plan` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `week_start` VARCHAR(255) NOT NULL,
+  `target_count` INT DEFAULT 0,
+  `hour_count` INT DEFAULT 0,
+  `knowledge_ids` VARCHAR(255),
+  `goal` TEXT,
+  `note` TEXT,
+  `status` VARCHAR(64) DEFAULT 'draft',
+  `coach_member_id` BIGINT,
+  `reviewed_at` DATETIME,
+  `revision` INT DEFAULT 1,
+  `prev_snapshot` VARCHAR(255),
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
+
+CREATE TABLE IF NOT EXISTS `trn_plan` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) UNIQUE,
+  `name` VARCHAR(128) NOT NULL,
+  `plan_type` VARCHAR(64) DEFAULT 'term',
+  `term_code` VARCHAR(64),
+  `owner_member_id` BIGINT,
+  `start_date` DATE,
+  `end_date` DATE,
+  `goal` TEXT,
+  `target_count` INT DEFAULT 0,
+  `status` VARCHAR(64) DEFAULT 'draft',
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
+
+CREATE TABLE IF NOT EXISTS `trn_point` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `period` VARCHAR(255) NOT NULL,
+  `rule_id` BIGINT,
+  `attend_point` DOUBLE DEFAULT 0,
+  `task_point` DOUBLE DEFAULT 0,
+  `contest_point` DOUBLE DEFAULT 0,
+  `test_point` DOUBLE DEFAULT 0,
+  `total` DOUBLE DEFAULT 0,
+  `detail` TEXT,
+  `calc_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  `camp_id` BIGINT,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
+
+CREATE TABLE IF NOT EXISTS `trn_point_rule` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(128) NOT NULL,
+  `period` VARCHAR(255),
+  `w_attend` INT DEFAULT 20,
+  `w_task` INT DEFAULT 30,
+  `w_contest` INT DEFAULT 30,
+  `w_test` INT DEFAULT 20,
+  `enabled` TINYINT DEFAULT 1,
+  `note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
+
+CREATE TABLE IF NOT EXISTS `trn_resource` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(128) NOT NULL,
+  `code` VARCHAR(64),
+  `res_type` VARCHAR(64) DEFAULT 'doc',
+  `attach_id` BIGINT,
+  `description` TEXT,
+  `knowledge_id` BIGINT,
+  `stage_id` BIGINT,
+  `task_id` BIGINT,
+  `visibility` VARCHAR(255) DEFAULT 'all',
+  `recommended_for` VARCHAR(255),
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  `camp_id` BIGINT,
+  `schedule_id` BIGINT,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
+
+CREATE TABLE IF NOT EXISTS `trn_review` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `kind` VARCHAR(64) DEFAULT 'task',
+  `stage_id` BIGINT,
+  `mock_paper_id` BIGINT,
+  `contest_id` BIGINT,
+  `title` VARCHAR(255) NOT NULL,
+  `content` TEXT,
+  `improvements` VARCHAR(255),
+  `problem_ids` VARCHAR(255),
+  `status` VARCHAR(64) DEFAULT 'submitted',
+  `coach_member_id` BIGINT,
+  `reviewed_at` DATETIME,
+  `like_count` INT DEFAULT 0,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  `camp_id` BIGINT,
+  `day_no` INT,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
+
+CREATE TABLE IF NOT EXISTS `trn_score` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `platform` VARCHAR(255),
+  `handle` VARCHAR(255),
+  `knowledge_id` BIGINT,
+  `solved_count` INT DEFAULT 0,
+  `submit_count` INT DEFAULT 0,
+  `rating` VARCHAR(255),
+  `source` VARCHAR(64) DEFAULT 'csv',
+  `period` VARCHAR(255),
+  `imported_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
+
+CREATE TABLE IF NOT EXISTS `trn_stage` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `plan_id` BIGINT NOT NULL,
+  `name` VARCHAR(128) NOT NULL,
+  `code` VARCHAR(64),
+  `stage_type` VARCHAR(64) DEFAULT 'basic',
+  `end_date` DATE,
+  `goal` TEXT,
+  `require_note` TEXT,
+  `target_count` INT DEFAULT 0,
+  `prev_stage_id` BIGINT,
+  `status` VARCHAR(64) DEFAULT 'active',
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
+
+CREATE TABLE IF NOT EXISTS `trn_task` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) UNIQUE,
+  `plan_id` BIGINT,
+  `camp_id` BIGINT,
+  `title` VARCHAR(255) NOT NULL,
+  `task_type` VARCHAR(64) DEFAULT 'daily',
+  `start_at` DATETIME,
+  `deadline` DATETIME,
+  `required` TINYINT DEFAULT 1,
+  `status` VARCHAR(64) DEFAULT 'draft',
+  `scope_dept_id` BIGINT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  `stage_id` BIGINT,
+  `tier` VARCHAR(255),
+  `team_id` BIGINT,
+  `template_id` BIGINT,
+  `publish_at` DATETIME,
+  `weight` INT DEFAULT 1,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
+
+CREATE TABLE IF NOT EXISTS `trn_task_item` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `task_id` BIGINT NOT NULL,
+  `problem_id` BIGINT,
+  `knowledge_id` BIGINT,
+  `required` TINYINT DEFAULT 1,
+  `sort` INT DEFAULT 0,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
+
+CREATE TABLE IF NOT EXISTS `trn_task_template` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(128) NOT NULL,
+  `code` VARCHAR(64),
+  `task_type` VARCHAR(64) DEFAULT 'daily',
+  `duration_days` INT DEFAULT 7,
+  `description` TEXT,
+  `items` TEXT,
+  `tier` VARCHAR(255),
+  `use_count` INT DEFAULT 0,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
+
+-- ── 索引（46 条，与 SQLite 同名同列）──
+-- 表达式索引按 MySQL 8.0.13+ 函数键写法输出（表达式外层加括号）
+--
+CREATE INDEX `idx_alert_member` ON `trn_alert` (`member_id`, `status`);
+CREATE INDEX `idx_apply_stage` ON `mem_apply` (`stage`);
+CREATE INDEX `idx_assignment_member` ON `trn_assignment` (`member_id`, `task_id`);
+CREATE INDEX `idx_audit_resource` ON `sys_audit` (`resource`, `resource_id`);
+CREATE INDEX `idx_cfb_camp` ON `camp_course_feedback` (`camp_id`, `schedule_id`);
+CREATE INDEX `idx_checkin_member` ON `trn_checkin` (`member_id`, `checkin_date`);
+CREATE INDEX `idx_cleave_camp` ON `camp_leave` (`camp_id`, `status`, `start_date`);
+CREATE INDEX `idx_cleave_member` ON `camp_leave` (`member_id`, `start_date`);
+CREATE INDEX `idx_cmat_camp` ON `camp_material` (`camp_id`, `mat_type`);
+CREATE INDEX `idx_cmrec_camp` ON `camp_material_record` (`camp_id`, `member_id`, `action`);
+CREATE INDEX `idx_cnotice_camp` ON `camp_notice` (`camp_id`, `published_at`);
+CREATE INDEX `idx_csafe_camp` ON `camp_safety_report` (`camp_id`, `report_type`, `status`);
+CREATE INDEX `idx_ctcc` ON `ct_checkin_code` (`contest_id`, `status`);
+CREATE INDEX `idx_ctcert_c` ON `ct_cert` (`contest_id`, `member_id`);
+CREATE INDEX `idx_ctissue` ON `ct_issue` (`contest_id`, `status`);
+CREATE INDEX `idx_ctnotice` ON `ct_notice` (`contest_id`, `published_at`);
+CREATE INDEX `idx_ctobj` ON `ct_objection` (`contest_id`, `status`);
+CREATE INDEX `idx_ctprev` ON `ct_problem_review` (`problem_id`, `round_no`);
+CREATE INDEX `idx_ctprob` ON `ct_problem` (`contest_id`, `status`);
+CREATE INDEX `idx_ctpub` ON `ct_publicity` (`contest_id`, `status`);
+CREATE INDEX `idx_ctrole_c` ON `ct_role` (`contest_id`, `role`);
+CREATE INDEX `idx_ctsim` ON `ct_similarity` (`contest_id`, `verdict`);
+CREATE INDEX `idx_cttpl` ON `ct_template` (`contest_type`, `is_public`);
+CREATE INDEX `idx_cver_tpl` ON `camp_plan_version` (`is_template`, `camp_id`);
+CREATE INDEX `idx_favorite_member` ON `qb_favorite` (`member_id`, `group_name`);
+CREATE INDEX `idx_member_status` ON `mem_member` (`member_status`, `dept_id`);
+CREATE INDEX `idx_ntf_user` ON `ntf_message` (`user_id`, `is_read`);
+CREATE INDEX `idx_prereq_knowledge` ON `qb_knowledge_prereq` (`knowledge_id`, `prereq_id`);
+CREATE INDEX `idx_problem_status` ON `qb_problem` (`status`, `difficulty`);
+CREATE INDEX `idx_problemver_problem` ON `qb_problem_version` (`problem_id`, `version_no`);
+CREATE INDEX `idx_resource_knowledge` ON `trn_resource` (`knowledge_id`, `res_type`);
+CREATE INDEX `idx_review_member` ON `trn_review` (`member_id`, `kind`);
+CREATE INDEX `idx_stage_plan` ON `trn_stage` (`plan_id`, `status`);
+CREATE INDEX `idx_testcase_problem` ON `qb_testcase` (`problem_id`);
+CREATE INDEX `idx_wrongbook_member` ON `qb_wrong_book` (`member_id`, `is_mastered`);
+CREATE UNIQUE INDEX `uq_cextra` ON `camp_member_extra` (`camp_id`, `member_id`);
+CREATE UNIQUE INDEX `uq_ctaward` ON `ct_award_rule` (`contest_id`);
+CREATE UNIQUE INDEX `uq_ctcert_no` ON `ct_cert` (`cert_no`);
+CREATE UNIQUE INDEX `uq_ctcert_vc` ON `ct_cert` (`verify_code`);
+CREATE UNIQUE INDEX `uq_ctcheckin` ON `ct_checkin` (`contest_id`, `member_id`);
+CREATE UNIQUE INDEX `uq_ctprob_code` ON `ct_problem` (`contest_id`, `code`);
+CREATE UNIQUE INDEX `uq_ctprop` ON `ct_proposer` (`member_id`);
+CREATE UNIQUE INDEX `uq_ctrole` ON `ct_role` (`contest_id`, `member_id`, `role`, (IFNULL(`duty_date`, '')), (IFNULL(`slot`, '')));
+CREATE UNIQUE INDEX `uq_cver` ON `camp_plan_version` (`camp_id`, `version_no`);
+CREATE UNIQUE INDEX `uq_personal_plan` ON `trn_personal_plan` (`member_id`, `week_start`);
+CREATE UNIQUE INDEX `uq_point` ON `trn_point` (`member_id`, `period`);
+
+SET FOREIGN_KEY_CHECKS = 1;

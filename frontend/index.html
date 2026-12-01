@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ICPC 协会管理系统</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<!-- 登录 -->
+<div class="login" id="login">
+  <div class="login-card">
+    <div class="login-brand">ICPC 协会管理系统</div>
+    <div class="login-sub">中南民族大学 ICPC 协会 · UML 与软件工程建模课程实践<br>会员管理 / 训练与题库 / 集训赛事 / 画像考核</div>
+    <form id="login-form">
+      <label>账号<input name="username" autocomplete="username" placeholder="admin"></label>
+      <label>密码<input name="password" type="password" autocomplete="current-password" placeholder="admin123"></label>
+      <button class="btn primary block" type="submit">登 录</button>
+    </form>
+    <div class="login-msg" id="login-msg"></div>
+    <div class="login-accounts">
+      演示账号（密码见括号）：<b>admin</b>(admin123) 超管 · <b>president</b>(123456) 会长 ·
+      <b>coach</b>(123456) 主教练 · <b>director</b>(123456) 部长 · <b>member</b>(123456) 会员 ·
+      <b>observer</b>(123456) 荣誉会员。不同角色菜单与可操作按钮不同。
+    </div>
+  </div>
+</div>
+
+<!-- 主体 -->
+<div class="app hidden" id="app">
+  <aside class="side">
+    <div class="side-brand">ICPC 协会管理系统<small>Software Engineering Practice</small></div>
+    <nav class="nav" id="nav"></nav>
+    <div class="user-card" id="me-card"></div>
+  </aside>
+
+  <main class="main">
+    <header class="top">
+      <div class="crumb" id="crumb"></div>
+      <input class="search" id="global-search" placeholder="全局搜索会员/题目（回车）">
+      <div class="spacer"></div>
+      <button class="icon-btn" id="btn-api" title="接口地图">API</button>
+      <button class="icon-btn" id="btn-bell" title="消息中心">铃<span class="dot hidden" id="unread-dot"></span></button>
+      <button class="icon-btn" id="btn-logout">退出</button>
+    </header>
+    <section class="view" id="view"></section>
+  </main>
+</div>
+
+<div id="modal-root"></div>
+<div class="toast-root" id="toast-root"></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

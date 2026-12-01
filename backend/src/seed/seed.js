@@ -1,0 +1,1573 @@
+/**
+ * 演示数据种子脚本：node src/seed/seed.js  （加 --force 清空重建）
+ * 时间基准 2026-11-30（秋季学期中），保证答辩演示时"报名截止倒计时/待办"都是活的。
+ */
+const db = require('../core/db');
+const auth = require('../core/auth');
+const dict = require('../core/dict');
+const notify = require('../core/notify');
+
+const FORCE = process.argv.includes('--force');
+const TODAY = new Date('2026-11-30T10:00:00+08:00');
+const d = (offsetDays, fmt = true) => {
+  const dt = new Date(TODAY.getTime() + offsetDays * 864e5);
+  return fmt ? dt.toISOString().slice(0, 10) : dt;
+};
+
+/* 可复现随机数 */
+let seedState = 20261130;
+function rnd() { seedState = (seedState * 1103515245 + 12345) % 2147483648; return seedState / 2147483648; }
+const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+const pickOne = (arr) => arr[Math.floor(rnd() * arr.length)];
+const pickSome = (arr, n) => [...arr].sort(() => rnd() - 0.5).slice(0, n);
+
+function clear() {
+  const tables = db.all("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name!='schema_migrations'").map((r) => r.name);
+  db.tx(() => tables.forEach((t) => db.run(`DELETE FROM ${t}`)));
+  db.run("DELETE FROM sqlite_sequence");
+  return tables.length;
+}
+
+/* ------------------------------------------------------------------ 主体 */
+
+function main() {
+  db.migrate();
+  const existing = Number(db.value('SELECT COUNT(*) AS c FROM sys_user') || 0);
+  if (existing && !FORCE) {
+    console.log(`[seed] 已存在 ${existing} 个账号，跳过。要重建请执行：npm run seed -- --force`);
+    return;
+  }
+  if (existing && FORCE) console.log(`[seed] --force 清空 ${clear()} 张表`);
+
+  /* 1. 角色 / 权限 / 字典 */
+  const roleNames = dict.dictLabels('role_code');
+  Object.entries(auth.PERMS).forEach(([code, perms]) => {
+    db.insert('sys_role', { role_code: code, role_name: roleNames[code] || code, scope: code === 'member' || code === 'observer' ? 'self' : 'org', description: perms.join(', '), is_builtin: 1 }, null);
+    perms.forEach((p) => db.insert('sys_role_perm', { role_code: code, perm_code: p }, null));
+  });
+  const permNames = {
+    'member:read': '查看会员', 'member:create': '新增会员', 'member:update': '编辑会员', 'member:status': '会籍状态变更',
+    'member:delete': '逻辑删除会员', 'member:import': '批量导入', 'member:export': '批量导出',
+    'apply:read': '查看招新报名', 'apply:review': '招新初审', 'apply:score': '录入考核成绩', 'apply:publicity': '发布录取公示', 'apply:admit': '录取入会',
+    'change:create': '发起异动', 'change:review': '部长复核异动', 'change:approve': '审批异动',
+    'appeal:read': '查看申诉', 'appeal:handle': '处理申诉',
+    'org:manage': '部门维护', 'org:appoint': '干部任免', 'org:handover': '换届交接',
+    'asm:read': '查看考核', 'asm:manage': '考核规则配置', 'asm:calculate': '自动算分', 'asm:adjust': '人工复核', 'asm:publish': '考核公示', 'asm:apply': '结果应用',
+    'qb:read': '查看题库', 'qb:create': '录入题目', 'qb:update': '编辑题目', 'qb:review': '题目审核', 'qb:import': '题目导入', 'qb:export': '题目导出', 'qb:knowledge': '知识点维护', 'qb:solution': '提交题解',
+    'trn:read': '查看训练', 'trn:create': '创建计划', 'trn:update': '编辑任务', 'trn:assign': '任务下发', 'trn:do': '完成训练', 'trn:import': '成绩导入',
+    'camp:read': '查看集训', 'camp:create': '建营', 'camp:update': '编辑营期', 'camp:signup': '集训报名', 'camp:approve': '报名审批', 'camp:schedule': '排课', 'camp:close': '结营',
+    'team:read': '查看队伍', 'team:create': '建队', 'team:update': '队员调配',
+    'ct:read': '查看赛事', 'ct:create': '发布赛事', 'ct:update': '编辑赛事', 'ct:register': '参赛报名', 'ct:approve': '报名审批', 'ct:result': '成绩录入', 'ct:fee:read': '查看报销', 'ct:fee:create': '登记报销', 'ct:fee:review': '报销审批', 'ct:fee:export': '导出报销',
+    'pf:read': '查看画像', 'pf:survey': '填写量表', 'pf:recompute': '重算画像', 'pf:recommend': '生成推题',
+    'ntf:read': '查看通知', 'ntf:send': '发送通知', 'rpt:read': '查看报表', 'rpt:export': '导出报表',
+    'audit:read': '查看日志', 'audit:export': '导出日志', 'user:read': '查看账号', 'user:manage': '账号管理', 'trn:submit': '提交成绩',
+  };
+  Object.entries(permNames).forEach(([code, name]) => {
+    db.insert('sys_perm', { perm_code: code, perm_name: name, domain: code.split(':')[0] }, null);
+  });
+  Object.entries(dict.DICTS).forEach(([type, items], ti) => items.forEach((it, ii) =>
+    db.insert('sys_dict', { dict_type: type, dict_code: it.code, dict_label: it.label, sort: ti * 100 + ii }, null)));
+
+  /* 2. 任期 / 部门 / 职务 */
+  db.insert('org_term', { term_code: '2026-2027年度', year: '2026-2027', start_at: d(-150), status: 'running', remark: '现任' }, null);
+  db.insert('org_term', { term_code: '2025-2026年度', year: '2025-2026', start_at: d(-515), end_at: d(-152), status: 'closed', remark: '已完成换届交接' }, null);
+  ['president', 'vice_president', 'director', 'captain', 'coach'].forEach((code, i) =>
+    db.insert('org_position', { code, name: roleNames[code], level: i + 1, duty: '岗位职责说明' }, null));
+
+  const deptDefs = [
+    { name: '算法竞赛组', duty: '日常训练、模拟赛、专题出题' },
+    { name: '工程开发组', duty: '平台开发、判题对接、运维' },
+    { name: '宣传与外联组', duty: '招新宣传、赛事宣传、企业联络' },
+    { name: '后勤与财务组', duty: '报销票据、物资场地、行程登记' },
+  ];
+  const depts = deptDefs.map((x) => {
+    const code = db.nextCode('org_dept', 'code', 'DEPT', 3);
+    return { id: db.insert('org_dept', { code, name: x.name, parent_id: 0, duty: x.duty, established_at: d(-500), status: 'active' }, null), name: x.name };
+  });
+
+  /* 3. 会员 */
+  const NAMES = ['张三', '李四', '王五', '赵六', '孙七', '周八', '吴九', '郑十', '冯甲', '陈乙',
+    '褚丙', '卫丁', '蒋戊', '沈己', '韩庚', '杨辛', '朱壬', '秦癸', '许一', '何二',
+    '吕三', '施四', '张五', '孔六', '曹七', '严八', '华九', '金十', '魏明', '王老师'];
+  const COLLEGES = ['计算机学院', '电子信息工程学院', '数学与统计学院', '化学与材料科学学院'];
+  const MAJORS = ['软件工程', '计算机科学与技术', '人工智能', '电子信息工程', '数学与应用数学'];
+  const DIRECTIONS = ['算法', '开发', '数学', '字符串/图论'];
+  const members = [];
+  NAMES.forEach((name, i) => {
+    const isTeacher = name === '王老师';
+    const memberType = isTeacher ? 'lab' : (i < 2 ? 'formal' : (i < 20 ? 'formal' : 'observer'));
+    const status = isTeacher ? 'active' : (i < 20 ? 'active' : 'probation');
+    const grade = isTeacher ? '教师' : String(2023 + (i % 4));
+    const data = {
+      code: `MEM${String(i + 1).padStart(4, '0')}`,
+      name,
+      student_no: isTeacher ? null : `20${grade.slice(2)}${String(1100000 + i * 137).slice(-7)}`,
+      college: isTeacher ? '计算机学院' : pickOne(COLLEGES),
+      major: isTeacher ? null : pickOne(MAJORS),
+      grade, class_name: isTeacher ? null : `${pickOne(['1', '2', '3'])}班`,
+      phone: `13${ri(1, 9)}${ri(1000, 9999)}${ri(1000, 9999)}`,
+      email: isTeacher ? 'coach@scun.edu.cn' : `stu${i + 1}@mail.scun.edu.cn`,
+      qq: String(ri(100000000, 999999999)),
+      gender: i % 3 === 0 ? '女' : '男',
+      member_type: memberType, member_status: status,
+      dept_id: isTeacher ? null : depts[i % depts.length].id,
+      position_code: null, direction: isTeacher ? '教练' : pickOne(DIRECTIONS),
+      rating: isTeacher ? null : String(ri(900, 2100)),
+      tags: isTeacher ? '指导教师' : pickSome(['二分', 'DP', '图论', '数学', '线段树', '字符串', '模拟', '贪心', '队长的沟通力', '出题'], ri(1, 3)).join(','),
+      join_at: d(-ri(60, 700)),
+      school_status: isTeacher ? 'studying' : (i === 27 ? 'graduated' : 'studying'),
+      emergency_contact: isTeacher ? null : '家长',
+      emergency_phone: isTeacher ? null : `13${ri(1000000000, 9999999999)}`.slice(0, 11),
+      remark: isTeacher ? '课程指导教师' : null,
+    };
+    if (data.school_status === 'graduated') { data.member_type = 'honorary'; data.member_status = 'graduated'; }
+    data.id = db.insert('mem_member', data, null);
+    members.push(data);
+  });
+  const byName = Object.fromEntries(members.map((m) => [m.name, m]));
+  const coach = byName['王老师'];
+  const president = byName['张三'];
+  const directorSample = byName['李四'];
+  const memberSample = byName['王五'];
+  const observerSample = byName['赵六'];
+
+  /* 4. 账号 */
+  const accounts = [
+    { username: 'admin', password: 'admin123', real_name: '系统管理员', member_id: null, role_code: 'super_admin' },
+    { username: 'president', password: '123456', real_name: president.name, member_id: president.id, role_code: 'president' },
+    { username: 'vp', password: '123456', real_name: byName['周八'].name, member_id: byName['周八'].id, role_code: 'vice_president' },
+    { username: 'coach', password: '123456', real_name: coach.name, member_id: coach.id, role_code: 'coach' },
+    { username: 'director', password: '123456', real_name: directorSample.name, member_id: directorSample.id, role_code: 'director' },
+    { username: 'member', password: '123456', real_name: memberSample.name, member_id: memberSample.id, role_code: 'member' },
+    { username: 'observer', password: '123456', real_name: observerSample.name, member_id: observerSample.id, role_code: 'observer' },
+  ];
+  accounts.forEach((a) => db.insert('sys_user', { username: a.username, password_hash: auth.hashPassword(a.password), real_name: a.real_name, member_id: a.member_id, role_code: a.role_code, status: 'active' }, null));
+
+  /* 5. 任职与换届 */
+  const appts = [
+    { name: president.name, position: 'president', dept: null },
+    { name: byName['周八'].name, position: 'vice_president', dept: null },
+    ...depts.map((dep, i) => ({ name: members[i + 1].name, position: 'director', dept: dep.id })),
+  ];
+  appts.forEach((a) => {
+    const m = byName[a.name];
+    db.insert('org_appointment', { member_id: m.id, position_code: a.position, dept_id: a.dept, term_code: '2026-2027年度', appointed_at: d(-150), status: 'active', operator: '系统初始化' }, null);
+    db.update('mem_member', m.id, { position_code: a.position }, null);
+  });
+  depts.forEach((dep, i) => db.update('org_dept', dep.id, { leader_member_id: members[i + 1].id }, null));
+  // 上一届记录，用于展示干部沿革与换届
+  ['冯甲', '陈乙', '卫丁', '吕三'].forEach((n, i) => {
+    db.insert('org_appointment', { member_id: byName[n].id, position_code: i === 0 ? 'president' : 'director', dept_id: depts[i] ? depts[i].id : null, term_code: '2025-2026年度', appointed_at: d(-515), ended_at: d(-152), status: 'handed_over', handover_to_member_id: appts[i] ? byName[appts[i].name].id : null }, null);
+  });
+
+  /* 6. 知识点树 */
+  const KNOWLEDGE = {
+    '基础与模拟': ['高精度与进制', '位运算技巧', '前缀和与差分', '二分与三分', '构造与思维题'],
+    '数据结构': ['树状数组', '线段树', '平衡树与分块', '并查集与种类并查集', 'ST表与RMQ', '单调栈与单调队列'],
+    '图论': ['最短路', '最小生成树', '树上问题与LCA', '图的连通性与割点', '拓扑排序', '二分图与匹配', '网络流与费用流'],
+    '动态规划': ['线性DP', '区间DP', '树形DP', '状压DP', '数位DP', '斜优与DP优化', '矩阵快速幂优化DP'],
+    '数学与数论': ['快速幂与模运算', 'GCD与扩展欧几里得', '素数与筛法', '组合计数与卢卡斯', '博弈论', '莫比乌斯反演', '概率与期望DP'],
+    '字符串': ['KMP与Z函数', '字符串Hash', 'Trie与01Trie', 'AC自动机', '后缀数组与SAM', '回文自动机'],
+    '搜索与剪枝': ['DFS剪枝', 'BFS与状态压缩', '双向搜索', '启发式搜索A*'],
+    '计算几何': ['向量与旋转', '凸包', '半平面交与扫描线'],
+    '贪心与构造': ['区间贪心', '排序不等式', '字典序构造'],
+  };
+  const knowledges = [];
+  Object.entries(KNOWLEDGE).forEach(([parent, children], pi) => {
+    const pcode = `KP${String(knowledges.length + 1).padStart(4, '0')}`;
+    const pid = db.insert('qb_knowledge', { code: pcode, name: parent, parent_id: 0, level: 1, path: parent, sort: pi }, null);
+    knowledges.push({ id: pid, name: parent, path: parent, level: 1 });
+    children.forEach((c, ci) => {
+      const code = `KP${String(knowledges.length + 1).padStart(4, '0')}`;
+      const id = db.insert('qb_knowledge', { code, name: c, parent_id: pid, level: 2, path: `${parent} / ${c}`, sort: ci }, null);
+      knowledges.push({ id, name: c, path: `${parent} / ${c}`, level: 2, parentId: pid });
+    });
+  });
+  const leaves = knowledges.filter((k) => k.level === 2);
+
+  /* 7. 题目 */
+  const PROBLEM_WORDS = ['序列操作', '最短路改造', '树形计数', '区间异或', '匹配代价', '模意义幂和', '回文拆分', '凸包面积', '期望步数', '字典序最小', '跳板过河', '会议安排', '网络延时', '子矩阵和', '括号序列', '石子合并', '背包方案数', '边双连通', '同余方程组', '最小割方案', '路径方案数', '染色问题', '前缀和查询', '斜率优化', '值域分块', '树上背包', '快速幂表', '单调队列窗口', '二分答案', '字符串周期'];
+  const problems = [];
+  for (let i = 0; i < 72; i += 1) {
+    const k = leaves[i % leaves.length];
+    const difficulty = String(Math.min(5, Math.max(1, ri(1, 4) + (i % 7 === 0 ? 1 : 0))));
+    const statusPool = ['approved', 'approved', 'approved', 'approved', 'pending_review', 'draft', 'rejected'];
+    const status = i < 60 ? 'approved' : pickOne(statusPool);
+    const code = `P${String(i + 1).padStart(5, '0')}`;
+    const title = `${k.name}·${PROBLEM_WORDS[i % PROBLEM_WORDS.length]}`;
+    const id = db.insert('qb_problem', {
+      code, title, origin: pickOne(['Codeforces', '洛谷', 'HDU', 'ICPC 区域赛真题', '原创']),
+      difficulty, judge_link: `https://codeforces.com/problemset/problem/${ri(1, 1800)}/${String.fromCharCode(65 + ri(0, 5))}`,
+      time_limit_ms: pickOne([1000, 2000, 3000]), memory_limit_mb: pickOne([256, 512]),
+      statement: `给定 ${ri(1, 20)} 组数据，求 ${k.name} 相关的最优解。本题考察 ${k.path}。`,
+      input_desc: '第一行 T，随后每组一行 n, m。', output_desc: '每组一行答案，对 998244353 取模。',
+      sample_io: 'input:\n2\n3 5\noutput:\n7\n-1',
+      hint: `注意 ${k.name} 的边界与取模。`, tags: k.name,
+      status, submitter: pickOne(members).name,
+      reviewer: status === 'approved' || status === 'rejected' ? coach.name : null,
+      reviewed_at: status === 'approved' ? d(-ri(1, 200)) : null,
+      reject_reason: status === 'rejected' ? '数据范围与样例不一致' : null,
+      usage_count: ri(0, 18), wrong_rate: Number((ri(20, 85)).toFixed(1)),
+    }, null);
+    db.insert('qb_problem_knowledge', { problem_id: id, knowledge_id: k.id, is_primary: 1 }, null);
+    if (rnd() > 0.6) db.insert('qb_problem_knowledge', { problem_id: id, knowledge_id: pickOne(leaves).id, is_primary: 0 }, null);
+    problems.push({ id, code, title, difficulty, knowledgeId: k.id, status });
+  }
+  const approved = problems.filter((p) => p.status === 'approved');
+  approved.slice(0, 12).forEach((p, i) => db.insert('qb_solution', {
+    problem_id: p.id, member_id: members[i].id, author: members[i].name, lang: pickOne(['C++17', 'Java', 'Python3']),
+    content: `// ${p.title}\n// 思路：${pickOne(leaves).name} 板子 + 二分答案，复杂度 O(n log n)`,
+    complexity: 'O(n log n)', likes: ri(0, 22), status: i < 8 ? 'adopted' : 'pending', reviewer: i < 8 ? coach.name : null,
+  }, null));
+
+  /* 8. 训练计划 / 任务 / 完成 / 考勤 / 成绩 */
+  const TERM = '2026-2027秋季学期';
+  const plans = [
+    { name: '2026 秋季学期训练计划', plan_type: 'term', start: d(-80), end: d(40), goal: '区域赛铜→银，全员完成 200 题', target: 200, status: 'running' },
+    { name: '2027 寒假集训计划', plan_type: 'camp', start: d(49), end: d(74), goal: '15 天集中突破图论与DP优化', target: 120, status: 'draft' },
+    { name: '2026 暑假集训计划', plan_type: 'camp', start: d(-143), end: d(-112), goal: '赛季前强度拉满', target: 150, status: 'finished' },
+  ];
+  const planIds = plans.map((p) => db.insert('trn_plan', {
+    code: db.nextCode('trn_plan', 'code', 'TP', 4), name: p.name, plan_type: p.plan_type, term_code: TERM,
+    owner_member_id: coach.id, start_date: p.start, end_date: p.end, goal: p.goal, target_count: p.target, status: p.status,
+  }, null));
+
+  const activeMembers = members.filter((m) => ['active', 'probation'].includes(m.member_status) && m.name !== coach.name);
+  const tasks = [];
+  for (let i = 0; i < 22; i += 1) {
+    const type = i % 5 === 4 ? 'monthly' : (i % 5 === 3 ? 'mock' : (i % 3 === 0 ? 'lecture' : 'daily'));
+    const deadline = d(-60 + i * 4);
+    const tid = db.insert('trn_task', {
+      code: db.nextCode('trn_task', 'code', 'TT', 5), plan_id: planIds[i < 14 ? 0 : 2], title: `${deadline.slice(5)} ${type === 'monthly' ? '月度测评' : (type === 'mock' ? '模拟赛' : (type === 'lecture' ? '专题讲座' : '每日题单'))}·第 ${i + 1} 期`,
+      task_type: type, start_at: d(-60 + i * 4 - 2), deadline, required: type === 'daily' ? 1 : 1,
+      status: deadline < d(0) ? 'closed' : 'assigned',
+    }, null);
+    pickSome(approved, ri(3, 6)).forEach((p, idx) => db.insert('trn_task_item', { task_id: tid, problem_id: p.id, knowledge_id: p.knowledgeId, required: 1, sort: idx }, null));
+    tasks.push({ id: tid, deadline, type });
+  }
+  tasks.forEach((t) => {
+    activeMembers.forEach((m) => {
+      const closed = t.deadline < d(-2);
+      const done = closed ? rnd() > 0.18 : rnd() > 0.72;
+      db.insert('trn_assignment', {
+        task_id: t.id, member_id: m.id, status: done ? 'done' : (t.deadline < d(0) ? 'overdue' : 'pending'),
+        done_at: done ? t.deadline : null,
+        submit_count: ri(2, 14), accepted_count: ri(0, 9),
+        score: done ? (t.type === 'daily' ? null : ri(45, 98)) : null,
+      }, null);
+    });
+  });
+  for (let day = -70; day <= 0; day += 1) {
+    if ([0, 6].includes(new Date(d(day)).getDay())) continue;
+    activeMembers.forEach((m) => {
+      if (rnd() > 0.72) return;
+      const st = rnd();
+      db.insert('trn_checkin', {
+        plan_id: planIds[0], member_id: m.id, member_name: m.name, checkin_date: d(day),
+        checkin_type: pickOne(['train', 'train', 'meeting', 'lecture']),
+        status: st > 0.93 ? 'absent' : (st > 0.86 ? 'leave' : (st > 0.78 ? 'late' : 'present')),
+        remark: st > 0.86 && st <= 0.93 ? '病假（已提交证明）' : null,
+      }, null);
+    });
+  }
+  activeMembers.forEach((m) => {
+    pickSome(leaves, ri(10, 18)).forEach((k) => {
+      const solved = ri(0, 22);
+      db.insert('trn_score', {
+        member_id: m.id, platform: pickOne(['Codeforces', '洛谷', 'NowCoder']), handle: `cf_${m.code.toLowerCase()}`,
+        knowledge_id: k.id, solved_count: solved, submit_count: solved + ri(0, 16),
+        rating: m.rating, source: 'csv', period: TERM, imported_at: d(-ri(0, 20)),
+      }, null);
+    });
+  });
+
+  /* 9. 能力画像（复用画像模块算法） */
+  const profile = require('../modules/profile');
+  const { currentTerm } = require('../modules/organization');
+  activeMembers.forEach((m) => {
+    const { dims } = profile.computeMastery(m.id);
+    const entries = Object.entries(dims).map(([name, v]) => ({ name, ...v }));
+    const withData = entries.filter((e) => e.solved || e.practiced || e.submit);
+    const sorted = [...withData].sort((a, b) => b.mastery - a.mastery);
+    const simple = Object.fromEntries(entries.map((e) => [e.name, e.mastery]));
+    db.insert('pf_capability', {
+      member_id: m.id, term_code: TERM, dims: JSON.stringify(simple), rating: m.rating,
+      solved_count: Number(db.value('SELECT COALESCE(SUM(solved_count),0) AS c FROM trn_score WHERE member_id=?', [m.id]) || 0),
+      weak_points: JSON.stringify(sorted.slice(-3).reverse().map((e) => ({ name: e.name, id: e.id, mastery: e.mastery }))),
+      strong_points: JSON.stringify(sorted.slice(0, 3).map((e) => ({ name: e.name, id: e.id, mastery: e.mastery }))),
+      source: 'auto', updated_period: d(0),
+    }, null);
+  });
+  // MBTI：给 6 人预置结果（仅作参考标签）
+  const TYPES = ['INTJ', 'ENTP', 'ISTP', 'ENFP', 'INTP', 'ESTJ'];
+  activeMembers.slice(0, 6).forEach((m, i) => {
+    const t = TYPES[i];
+    db.insert('pf_mbti', {
+      member_id: m.id, term_code: TERM, answers: JSON.stringify(Array.from({ length: 8 }, () => ri(-2, 2))),
+      result_type: t, dims: JSON.stringify({}), interpreted: JSON.stringify(t.split('').map((c) => ({ code: c, note: '协作风格参考' }))), source: 'simplified',
+    }, null);
+  });
+  // 个性化推题：前 10 人各 3 条
+  activeMembers.slice(0, 10).forEach((m) => {
+    const cap = db.get('SELECT * FROM pf_capability WHERE member_id=?', [m.id]);
+    const weak = db.jsonCol(cap, 'weak_points', []);
+    weak.forEach((w) => {
+      const p = approved.find((x) => x.knowledgeId === w.id);
+      if (!p) return;
+      db.insert('pf_recommend', { member_id: m.id, problem_id: p.id, knowledge_id: w.id,
+        reason: `你在「${w.name}」掌握度 ${w.mastery}，推荐 ${p.title} 强化`, score: Number((100 - w.mastery).toFixed(1)), status: 'unseen' }, null);
+    });
+  });
+
+  /* 10. 考核 */
+  const ruleId = db.insert('asm_rule', {
+    code: 'AR001', name: `${TERM} 学期综合考核`, term_code: TERM,
+    items: JSON.stringify([{ key: 'attendance', label: '日常训练考勤' }, { key: 'task', label: '训练任务完成度' }, { key: 'monthly', label: '阶段能力测试' }, { key: 'season', label: '赛季综合表现' }]),
+    weights: JSON.stringify({ attendance: 0.25, task: 0.35, monthly: 0.25, season: 0.15 }),
+    pass_line: 60, public_days: 3, enabled: 1, remark: '权重合计 1，达标线 60',
+  }, null);
+  activeMembers.forEach((m) => {
+    const attend = db.all('SELECT status FROM trn_checkin WHERE member_id=?', [m.id]);
+    const wmap = { present: 1, late: 0.6, leave: 0.5, absent: 0 };
+    const a = attend.length ? attend.reduce((x, r) => x + (wmap[r.status] || 0), 0) / attend.length * 100 : 0;
+    const asg = db.all('SELECT status, score FROM trn_assignment WHERE member_id=?', [m.id]);
+    const t = asg.length ? asg.filter((x) => x.status === 'done').length / asg.length * 100 : 0;
+    const ms = asg.filter((x) => x.score !== null).map((x) => Number(x.score));
+    const mm = ms.length ? ms.reduce((x, y) => x + y, 0) / ms.length : 50;
+    const se = ri(50, 92);
+    const auto = Number((a * 0.25 + t * 0.35 + mm * 0.25 + se * 0.15).toFixed(2));
+    const grade = auto >= 90 ? 'A' : auto >= 80 ? 'B' : auto >= 60 ? 'C' : 'D';
+    const result = auto >= 85 ? (m.member_type === 'observer' ? 'promote' : 'keep') : (auto >= 60 ? (m.member_type === 'observer' ? 'observe' : 'keep') : 'observe');
+    const st = auto >= 60 ? 'closed' : 'calculated';
+    db.insert('asm_record', {
+      member_id: m.id, term_code: TERM, rule_id: ruleId, attendance_score: Number(a.toFixed(2)), task_score: Number(t.toFixed(2)),
+      monthly_test_score: Number(mm.toFixed(2)), season_score: se, auto_total: auto, manual_adjust: 0, final_total: auto,
+      grade, result, status: st, detail: JSON.stringify({ attendanceCount: attend.length, taskCount: asg.length, contestCount: 2, term: TERM }),
+      published_at: st === 'closed' ? d(-12) : null,
+    }, null);
+    if (result === 'observe') {
+      db.insert('asm_observation', { member_id: m.id, term_code: TERM, reason: `考核 ${auto} 分未达 85 优秀线或低于达标线`, start_at: d(-10), end_at: d(50), status: 'ongoing', reviewer: coach.name }, null);
+    }
+  });
+  db.insert('asm_record', { member_id: byName['华九'].id, term_code: TERM, rule_id: ruleId, attendance_score: 41.2, task_score: 35.5, monthly_test_score: 38, season_score: 40, auto_total: 38.6, manual_adjust: 8, adjust_reason: '担任集训助教，贡献分人工核增 8 分', final_total: 46.6, grade: 'D', result: 'advise_quit', status: 'adjusted', detail: JSON.stringify({ note: '长期缺勤' }) }, null);
+  // 奖惩
+  const rpSeeds = [
+    { n: president.name, type: 'reward', code: 'contest_award', title: 'ICPC 区域赛银奖', score: 6, in: 1, status: 'archived' },
+    { n: president.name, type: 'reward', code: 'excellent_member', title: '2026 优秀会员', score: 2, in: 1, status: 'publicity' },
+    { n: byName['李四'].name, type: 'reward', code: 'excellent_staff', title: '优秀干事（招新负责人）', score: 2, in: 1, status: 'archived' },
+    { n: byName['蒋戊'].name, type: 'reward', code: 'full_attendance', title: '全勤（秋季学期）', score: 1, in: 1, status: 'approved' },
+    { n: byName['华九'].name, type: 'punish', code: 'warn', title: '长期缺勤警告', score: 0, in: 0, status: 'archived' },
+    { n: byName['朱壬'].name, type: 'punish', code: 'notify_criticism', title: '模拟赛代打卡通报批评', score: 0, in: 0, status: 'publicity' },
+  ];
+  rpSeeds.forEach((r) => db.insert('asm_reward_punish', {
+    member_id: byName[r.n].id, type: r.type, code: r.code, title: r.title, content: `${r.title}，依据协会章程第 4 章`,
+    evidence: r.type === 'reward' ? 'sys_attachment: 获奖证书扫描件' : 'sys_attachment: 考勤记录', score_extra: r.score, in_composite_eval: r.in,
+    status: r.status, applicant: '系统初始化', reviewer: coach.name, reviewed_at: d(-15), publicity_end: d(3),
+  }, null));
+  // 学期注册
+  activeMembers.forEach((m) => {
+    const last = db.value('SELECT MAX(checkin_date) AS x FROM trn_checkin WHERE member_id=?', [m.id]);
+    db.insert('mem_term_register', { member_id: m.id, term_code: TERM, status: last && last < d(-30) ? 'silent' : 'active', is_auto: 1, registered_at: d(-85) }, null);
+  });
+
+  /* 11. 集训（寒假/暑假参数化） */
+  const campDefs = [
+    { name: '2026 暑假集训', type: 'summer', start: d(-143), end: d(-112), status: 'finished', plan: planIds[2], quota: 22, loc: '东九楼机房' },
+    { name: '2027 寒假集训', type: 'winter', start: d(49), end: d(74), status: 'open', plan: planIds[1], quota: 20, loc: '东九楼机房' },
+    { name: '赛季前周末短训', type: 'weekend', start: d(-30), end: d(-20), status: 'finished', plan: planIds[0], quota: 12, loc: '实验楼 305' },
+  ];
+  const campIds = campDefs.map((c) => db.insert('camp_camp', {
+    code: db.nextCode('camp_camp', 'code', 'CP', 4), name: c.name, camp_type: c.type, plan_id: c.plan,
+    start_date: c.start, end_date: c.end, location: c.loc, on_campus: 1, quota: c.quota, status: c.status,
+    teacher_member_id: coach.id, goal: '赛季冲刺与薄弱点集中攻克',
+  }, null));
+  campIds.forEach((cid, idx) => {
+    activeMembers.slice(0, idx === 1 ? 12 : 16).forEach((m, i) => {
+      const conflict = idx === 1 && i === 3;
+      db.insert('camp_signup', {
+        camp_id: cid, member_id: m.id, apply_reason: '希望系统提升图论与DP优化',
+        leave_declare: idx === 1 ? d(49) + ' ~ ' + d(74) : null,
+        parent_consent_ref: conflict ? null : `sys_attachment: 知情同意书-${m.code}.pdf`,
+        internship_info: i === 5 ? '2027-01-20 起有一段时间不确定的企业实习' : null,
+        conflict_warning: conflict ? JSON.stringify(['未提交家长知情同意书', '与已报名赛事时间重叠']) : null,
+        status: idx === 1 ? (conflict ? 'pending' : (i < 10 ? 'approved' : 'pending')) : 'approved',
+        approved_by: idx === 1 ? null : coach.name, approved_at: idx === 1 ? null : d(-150),
+      }, null);
+    });
+  });
+  const scheduleTemplate = [
+    { start_time: '09:00', end_time: '11:30', course_type: 'lecture', topic: '专题讲解' },
+    { start_time: '14:00', end_time: '17:00', course_type: 'train', topic: '自主训练/题单' },
+    { start_time: '19:00', end_time: '21:00', course_type: 'mock', topic: '模拟赛' },
+  ];
+  [0, 2].forEach((ci) => {
+    const c = campDefs[ci];
+    let day = 1;
+    for (let off = 0; off <= 20; off += (ci === 2 ? 2 : 1)) {
+      const date = d(Number(c.start.slice(0, 4) === '2026' ? -143 + off : -30 + off));
+      scheduleTemplate.forEach((t, ti) => db.insert('camp_schedule', {
+        camp_id: campIds[ci], day_no: day, camp_date: date, start_time: t.start_time, end_time: t.end_time,
+        course_type: t.course_type, topic: `${t.topic}（${leaves[(day * 3 + ti) % leaves.length].name}）`,
+        teacher_member_id: ti === 0 ? coach.id : null, room: ci === 0 ? '东九 305' : '实验楼 305',
+        conflict: ti === 2 && day % 7 === 0 ? 1 : 0, remark: ti === 2 && day % 7 === 0 ? '与讲座时段重叠，需调整' : null,
+      }, null));
+      day += 1;
+    }
+  });
+  const mockTasks = tasks.filter((t) => t.type === 'mock');
+  [0, 2].forEach((ci) => {
+    const tk = mockTasks[ci % mockTasks.length];
+    const rows = db.all('SELECT score FROM trn_assignment WHERE task_id=? AND score IS NOT NULL', [tk.id]).map((r) => Number(r.score));
+    const avg = rows.length ? Number((rows.reduce((a, b) => a + b, 0) / rows.length).toFixed(2)) : null;
+    const pass = rows.length ? Number((rows.filter((s) => s >= 60).length / rows.length * 100).toFixed(1)) : null;
+    db.insert('camp_stage_test', { camp_id: campIds[ci], name: `${campDefs[ci].name} 阶段测评`, test_date: campDefs[ci].end, task_id: tk.id, avg_score: avg, pass_rate: pass, stats: JSON.stringify({ participants: rows.length, avgScore: avg, passRate: pass }) }, null);
+    activeMembers.slice(0, ci === 0 ? 16 : 10).forEach((m, i) => {
+      const attend = db.all("SELECT status FROM trn_checkin WHERE member_id=? AND checkin_date BETWEEN ? AND ?", [m.id, campDefs[ci].start, campDefs[ci].end]);
+      const okc = attend.filter((a) => ['present', 'late'].includes(a.status)).length;
+      const ar = attend.length ? Number((okc / attend.length * 100).toFixed(1)) : 0;
+      const tot = Number(db.value('SELECT COUNT(*) AS c FROM trn_assignment a JOIN trn_task t ON t.id=a.task_id WHERE a.member_id=? AND t.camp_id=?', [m.id, campIds[ci]]) || 0);
+      const dr = Number(db.value("SELECT COUNT(*) AS c FROM trn_assignment a JOIN trn_task t ON t.id=a.task_id WHERE a.member_id=? AND t.camp_id=? AND a.status='done'", [m.id, campIds[ci]]) || 0);
+      const rate = tot ? Number((dr / tot * 100).toFixed(1)) : Number((ri(60, 99)));
+      const test = ri(48, 96);
+      db.insert('camp_summary', { camp_id: campIds[ci], member_id: m.id, attendance_rate: ar, task_done_rate: rate, test_score: test, rank_in_camp: i + 1, conclusion: ar >= 90 && rate >= 85 ? '优秀' : (ar >= 75 ? '合格' : '需改进'), certificate_issued: ar >= 90 && rate >= 85 ? 1 : 0, comment: '按课表完成全部训练任务' }, null);
+    });
+  });
+  db.update('camp_camp', campIds[0], { closing_report: JSON.stringify({ camp: campDefs[0].name, type: '暑假集训', period: `${campDefs[0].start} ~ ${campDefs[0].end}`, memberCount: 16, campAvgTest: 74.6, generated_at: `${campDefs[0].end} 21:30:00` }) }, null);
+
+  /* 12. 组队 */
+  const teamNames = ['银翼战队', '三旬不减', '越界访问', 'O(1) 神仙队'];
+  const teamIds = teamNames.map((n, i) => db.insert('team_team', {
+    code: db.nextCode('team_team', 'code', 'TM', 4), name: n, team_type: i < 2 ? 'formal' : 'temp',
+    contest_type: i === 0 ? 'xcpc_regional' : (i === 1 ? 'xcpc_online' : 'campus'),
+    captain_member_id: activeMembers[i * 3].id, term_code: TERM, status: i < 3 ? 'confirmed' : 'forming',
+  }, null));
+  teamIds.forEach((tid, i) => {
+    const seats = [activeMembers[i * 3], activeMembers[i * 3 + 1], activeMembers[i * 3 + 2]].filter(Boolean);
+    seats.forEach((m, s) => db.insert('team_member', { team_id: tid, member_id: m.id, seat: s + 1, role: s === 0 ? 'captain' : 'member', status: 'active', joined_at: d(-40) }, null));
+    db.update('team_team', tid, { match_score: Number((ri(62, 95) + rnd()).toFixed(1)) }, null);
+  });
+  activeMembers.slice(12, 16).forEach((cand, i) => {
+    const t = db.get('SELECT * FROM team_team WHERE id=?', [teamIds[i % teamIds.length]]);
+    db.insert('team_recommend', { team_id: t.id, captain_member_id: t.captain_member_id, candidate_member_id: cand.id,
+      score: Number((ri(58, 92) + rnd()).toFixed(1)), reasons: JSON.stringify([`可补强方向：${pickOne(leaves).name}`, `累计通过题量充足`, `平台 rating ${cand.rating}`, '年级错开，时间冲突概率低']),
+      adopted: i === 0 ? 1 : 0, operator: '系统初始化' }, null);
+  });
+
+  /* 13. 赛事 */
+  const contestDefs = [
+    { name: '第 47 届 ICPC 亚洲区域赛（南京站）', type: 'xcpc_regional', start: d(-15), end: d(-13), reg: d(-60), quota: 4, fee: 680, status: 'finished', loc: '南京 · 东南大学' },
+    { name: '2026 CCCC 程序设计竞赛网络预选赛', type: 'xcpc_online', start: d(6), end: d(6), reg: d(1), quota: 12, fee: 0, status: 'registering', loc: '线上' },
+    { name: '中南民族大学第 12 届 ACM 校赛', type: 'campus', start: d(-22), end: d(-22), reg: d(-35), quota: 40, fee: 0, status: 'finished', loc: '东九楼机房' },
+    { name: '第 16 届蓝桥杯（软件类）校内选拔', type: 'lanqiao', start: d(30), end: d(30), reg: d(14), quota: 30, fee: 300, status: 'announce', loc: '线上 + 校内' },
+    { name: '第 48 届 ICPC 区域赛（网络资格）', type: 'xcpc_online', start: d(60), end: d(60), reg: d(50), quota: 8, fee: 0, status: 'announce', loc: '线上' },
+  ];
+  const contestIds = contestDefs.map((c) => db.insert('ct_contest', {
+    code: db.nextCode('ct_contest', 'code', 'CT', 4), name: c.name, contest_type: c.type, organizer: pickOne(['ICPC Asia 组委会', 'CCF', '计算机学院']),
+    start_date: c.start, end_date: c.end, location: c.loc, registration_deadline: c.reg, team_quota: c.quota,
+    fee_per_team: c.fee, is_paid_school: c.fee ? 1 : 0, need_voucher: c.fee ? 1 : 0, status: c.status,
+    notice: c.status === 'registering' ? '请队长在截止前完成行程登记与费用确认' : null,
+  }, null));
+  contestIds.forEach((cid, i) => {
+    const c = contestDefs[i];
+    const teams = i === 3 ? [] : teamIds.slice(0, c.type === 'campus' ? 4 : 2);
+    teams.forEach((tid) => {
+      const snap = db.all(`SELECT m.id,m.name,m.student_no,m.grade FROM team_member tm JOIN mem_member m ON m.id=tm.member_id WHERE tm.team_id=? AND tm.status='active' ORDER BY tm.seat`, [tid]);
+      db.insert('ct_registration', {
+        contest_id: cid, team_id: tid, snapshot: JSON.stringify(snap),
+        apply_status: c.status === 'finished' ? 'approved' : (c.status === 'registering' ? 'approved' : 'pending'),
+        fee_amount: c.fee, fee_paid: c.status === 'finished' ? 1 : 0,
+        voucher_no: c.status === 'finished' ? `FIN-2026-${ri(1000, 9999)}` : null,
+        travel_plan: c.status === 'finished' ? `高铁往返 + 2 晚住宿（${snap[0] ? snap[0].name : ''} 负责订票）` : null,
+        submitted_by: snap[0] ? snap[0].name : '系统初始化', approved_by: c.status === 'announce' ? null : coach.name,
+        approved_at: c.status === 'announce' ? null : d(-40),
+      }, null);
+    });
+    if (i === 3) {
+      activeMembers.slice(0, 6).forEach((m) => db.insert('ct_registration', {
+        contest_id: cid, member_id: m.id, snapshot: JSON.stringify([{ id: m.id, name: m.name, student_no: m.student_no }]),
+        apply_status: 'pending', fee_amount: 300, fee_paid: 0, submitted_by: m.name,
+      }, null));
+    }
+    if (c.status === 'finished') {
+      const medals = ['silver', 'bronze', 'honorable', 'none'];
+      teamIds.slice(0, 4).forEach((tid, ti) => {
+        db.insert('ct_result', {
+          contest_id: cid, team_id: tid, rank_no: ti + 1 + (i === 0 ? 18 : 0), solved_count: 7 - ti, penalty: ri(30, 200),
+          medal: i === 0 ? medals[ti] : pickOne(['gold', 'silver', 'bronze', 'honorable']), score: ri(60, 95), archived_at: c.start,
+          note: ti === 0 && i === 0 ? '最后一题差 4 分钟罚时，复盘见简报' : null,
+        }, null);
+      });
+    }
+  });
+  const regForFee = db.get('SELECT * FROM ct_registration WHERE apply_status=\'approved\' AND fee_amount>0', []);
+  [
+    { item: '报名费', amount: 680, status: 'paid', invoice: `INV-${ri(10000, 99999)}`, voucher: 'FIN-2026-0531' },
+    { item: '交通费', amount: 1042, status: 'approved', invoice: `INV-${ri(10000, 99999)}`, voucher: null },
+    { item: '住宿费', amount: 720, status: 'first_passed', invoice: `INV-${ri(10000, 99999)}`, voucher: null },
+    { item: '市内交通', amount: 96, status: 'pending', invoice: null, voucher: null },
+  ].forEach((f, i) => db.insert('ct_fee_record', {
+    contest_id: contestIds[0], registration_id: regForFee ? regForFee.id : null, member_id: activeMembers[i].id,
+    item: f.item, amount: f.amount, invoice_no: f.invoice, attachment_ref: f.invoice ? `sys_attachment: 票据-${i + 1}.jpg` : null,
+    standard: f.item === '住宿费' ? '两人标间 ≤180 元/人/晚' : null, status: f.status,
+    reviewer: f.status === 'pending' ? null : coach.name, reviewed_at: f.status === 'pending' ? null : d(-8),
+    finance_voucher: f.voucher, remark: f.status === 'pending' ? '待补票据' : null,
+  }, null));
+  const summary0 = db.get('SELECT id FROM ct_result WHERE contest_id=? LIMIT 1', [contestIds[0]]);
+  if (summary0) db.update('ct_contest', contestIds[0], { result_summary: JSON.stringify({ count: 4, awards: [{ medal: '银奖', members: 3 }, { medal: '铜奖', members: 3 }], brief: {
+    contest: contestDefs[0].name, type: 'ICPC/CCPC 区域赛', date: contestDefs[0].start,
+    materials: ['现场照片 12 张', '榜单截图', '试卷 PDF'], mistakes: ['网络流建模判断失误浪费 40 分钟', '签到题罚时 2 次'],
+    highlights: ['DP 优化一题秒切', '队伍分工清晰'], reusable: ['区域赛常见结论速查表 v3', '签到题模板（前缀和+二分）'],
+    summary: ' overall 表现稳中有失，银奖。建议在赛前一周专项突破网络流与计算几何。', author: coach.name, created_at: d(-12) },
+  }) }, null);
+
+  /* 13b. 校赛域增强（主题讨论 5 的 11 项，迁移 005）：让每个新表都有可演示的数据 */
+  const campusId = contestIds[2];     // 已结束的校赛
+  const onlineId = contestIds[1];     // 报名中的网络预选赛
+  const campusTeams = db.all('SELECT DISTINCT team_id FROM ct_registration WHERE contest_id=? AND team_id IS NOT NULL', [campusId]).map((r) => r.team_id);
+  const campusMembers = new Set();
+  campusTeams.forEach((tid) => db.all('SELECT member_id FROM team_member WHERE team_id=? AND status=\'active\'', [tid]).forEach((m) => campusMembers.add(m.member_id)));
+  const campusMemberIds = [...campusMembers];
+
+  /* ① 赛事公告 + 已读回执 */
+  const ctNoticeDefs = [
+    { title: '赛前须知：机房与账号', content: '比赛在东九楼机房举行，请提前 30 分钟到场签到；账号为学号，密码赛前统一发放。', type: 'normal', level: 'urgent', ack: 1, day: -25 },
+    { title: '成绩与奖项公示', content: '成绩单已公示，公示期 24 小时，如有异议请在赛事页提出。', type: 'result', level: 'normal', ack: 1, day: -21 },
+  ];
+  ctNoticeDefs.forEach((n) => {
+    const nid = db.insert('ct_notice', {
+      contest_id: campusId, title: n.title, content: n.content, notice_type: n.type, level: n.level,
+      target: 'all', need_ack: n.ack, publisher: coach.name, published_at: d(n.day),
+      total_count: campusMemberIds.length, read_count: 0,
+    }, null);
+    notify.push({ memberIds: campusMemberIds, title: `【${contestDefs[2].name}】${n.title}`, content: n.content, msgType: 'contest', bizRef: `ctnotice:${nid}`, sender: coach.name });
+    const read = db.all(`SELECT id FROM ntf_message WHERE biz_ref=? ORDER BY id`, [`ctnotice:${nid}`]);
+    read.forEach((m, i) => { if (i % 3 !== 0) db.update('ntf_message', m.id, { is_read: 1, read_at: d(n.day) }, null); });
+    db.update('ct_notice', nid, { read_count: Math.ceil(read.length * 2 / 3) }, null);
+  });
+
+  /* ② 命题人库 + 赛题 + 评审 */
+  const proposerIds = activeMembers.slice(0, 4).map((m, i) => db.insert('ct_proposer', {
+    member_id: m.id, expertise: ['动态规划', '图论与网络流', '数据结构', '计算几何'][i],
+    level: i === 0 ? 'chief' : (i === 1 ? 'senior' : 'normal'), nda_signed: 1, nda_at: d(-30), credit_count: 0,
+    contact: `QQ 联系 ${m.code}`,
+  }, null));
+  const problemDefs = [
+    { code: 'A', title: '签到题：区间求和', diff: '1', know: '前缀和', status: 'published', seal: 'open', prop: 0 },
+    { code: 'B', title: '小球的路径', diff: '2', know: '动态规划', status: 'published', seal: 'open', prop: 0 },
+    { code: 'C', title: '网络扩容', diff: '3', know: '网络流', status: 'decrypted', seal: 'open', prop: 1 },
+    { code: 'D', title: '树上的询问', diff: '3', know: '树链剖分', status: 'sealed', seal: 'sealed', prop: 1 },
+    { code: 'E', title: '凸包与切线', diff: '4', know: '计算几何', status: 'sealed', seal: 'sealed', prop: 3 },
+    { code: 'F', title: '神秘的构造', diff: '4', know: '构造', status: 'approved', seal: 'open', prop: 2 },
+  ];
+  const problemIds = problemDefs.map((p) => {
+    const id = db.insert('ct_problem', {
+      contest_id: campusId, code: p.code, title: p.title, source: p.prop === 2 ? 'qb' : 'collect',
+      proposer_id: proposerIds[p.prop], proposer_name: activeMembers[p.prop].name,
+      difficulty: p.diff, knowledge: p.know,
+      statement_ref: `题库/校赛${2026}/${p.code}-题面.pdf`, data_ref: `题库/校赛${2026}/${p.code}-data.zip`, solution_ref: `题库/校赛${2026}/${p.code}-题解.md`,
+      status: p.status, seal_status: p.seal, sealed_at: p.seal === 'sealed' ? d(-24) : null,
+      unseal_at: p.status === 'published' || p.status === 'decrypted' ? d(-22) : null,
+      review_round: 1, avg_score: Number((ri(78, 96) / 10).toFixed(1)), note: null,
+    }, null);
+    db.update('ct_proposer', proposerIds[p.prop], { credit_count: Number(db.value('SELECT credit_count FROM ct_proposer WHERE id=?', [proposerIds[p.prop]]) || 0) + 1 }, null);
+    db.insert('ct_problem_review', {
+      problem_id: id, round_no: 1, reviewer_member_id: activeMembers[0].id, reviewer: activeMembers[0].name,
+      verdict: 'pass', score: Number((ri(8, 10) + rnd()).toFixed(1)),
+      comment: pickOne(['题意清晰，数据强度够', '样例可以再加一组边界', '难度贴合校赛中段', '建议补一档小数据']), reviewed_at: d(-27),
+    }, null);
+    return id;
+  });
+
+  /* ③ 赛事角色与排班 */
+  const roleDefs = [
+    { role: 'proposer', m: 0 }, { role: 'chief_reviewer', m: 0 }, { role: 'judge', m: 1 }, { role: 'chief_judge', m: 1 },
+    { role: 'invigilator', m: 2 }, { role: 'checkin', m: 3 }, { role: 'tech', m: 2 }, { role: 'volunteer', m: 4 },
+  ];
+  roleDefs.forEach((r, i) => db.insert('ct_role', {
+    contest_id: campusId, member_id: activeMembers[r.m].id, role: r.role,
+    duty_date: contestDefs[2].start, slot: i < 4 ? 'fullday' : pickOne(['morning', 'afternoon']),
+    station: r.role === 'checkin' ? '东九楼一层签到台' : (r.role === 'tech' ? '机房 A 区' : null),
+    contact: activeMembers[r.m].phone || null, status: i < 5 ? 'done' : 'confirmed',
+  }, null));
+  db.insert('ct_role', { contest_id: onlineId, member_id: activeMembers[4].id, role: 'tech', duty_date: contestDefs[1].start, slot: 'fullday', status: 'assigned' }, null);
+
+  /* ④ 奖项规则 + 按规则评奖（只改奖次，不重复写奖惩） */
+  db.insert('ct_award_rule', {
+    contest_id: campusId, gold_ratio: 0.15, silver_ratio: 0.25, bronze_ratio: 0.3, honorable_ratio: 0.1,
+    min_teams: 4, max_award: 0, score_gold: 8, score_silver: 6, score_bronze: 5, score_honorable: 3,
+    note: '校赛按队伍数比例评奖，小规模赛另按 min_teams 收敛',
+  }, null);
+  const campusResults = db.all('SELECT * FROM ct_result WHERE contest_id=? ORDER BY rank_no', [campusId]);
+  campusResults.forEach((r, i) => db.update('ct_result', r.id, { medal: ['gold', 'silver', 'bronze', 'honorable'][i] || 'none', award_source: 'rule' }, null));
+
+  /* ⑤ 公示与异议 */
+  const pubId = db.insert('ct_publicity', {
+    contest_id: campusId, scope: 'both', start_at: d(-22), end_at: d(-21), status: 'locked',
+    snapshot: JSON.stringify({ results: campusResults.map((r) => ({ id: r.id, rank_no: r.rank_no })), takenAt: d(-22) }),
+    objection_count: 1, handled_count: 1, publisher: coach.name, published_at: d(-22),
+  }, null);
+  db.insert('ct_objection', {
+    publicity_id: pubId, contest_id: campusId, result_id: campusResults[1] ? campusResults[1].id : null,
+    member_id: campusResults[1] ? db.value('SELECT member_id FROM team_member WHERE team_id=? LIMIT 1', [campusResults[1].team_id]) : null,
+    reason: '封榜前最后一次提交的罚时统计疑有误差，申请核对。', status: 'accepted',
+    handler: coach.name, handle_note: '核对后确认罚时多记 20 分钟，已更正排名。', handled_at: d(-21),
+  }, null);
+
+  /* ⑥ 获奖证书（含核验码） */
+  campusResults.filter((r) => r.medal && r.medal !== 'none').forEach((r, i) => {
+    const members = db.all('SELECT member_id FROM team_member WHERE team_id=? AND status=\'active\'', [r.team_id]).map((x) => x.member_id);
+    members.forEach((mid, j) => {
+      const seq = i * 3 + j + 1;
+      const certNo = `CTC${String(campusId).padStart(3, '0')}-${String(seq).padStart(3, '0')}`;
+      const vc = `SMOKE${String(seq).padStart(4, '0')}`;
+      const cid = db.insert('ct_cert', {
+        contest_id: campusId, result_id: r.id, member_id: mid, team_id: r.team_id, award: r.medal,
+        cert_no: certNo, verify_code: vc, qr_payload: `icpc-contest-cert:${certNo}:${vc}`,
+        template: 'campus_default', issued_at: d(-20), issued_by: coach.name, status: 'issued', download_count: ri(0, 3),
+      }, null);
+      if (j === 0) db.update('ct_result', r.id, { cert_id: cid }, null);
+    });
+  });
+
+  /* ⑦ 赛事模板 */
+  db.insert('ct_template', {
+    name: '校赛标准模板（个人赛 40 队）',
+    contest_type: 'campus', item_count: 8, from_contest_id: campusId, used_count: 1, is_public: 1,
+    payload: JSON.stringify({ contest_type: 'campus', organizer: '计算机学院', duration_days: 1, location: '东九楼机房', team_quota: 40, fee_per_team: 0, problem_count: 6, award_rule: { gold_ratio: 0.15, silver_ratio: 0.25, bronze_ratio: 0.3, honorable_ratio: 0.1, min_teams: 4 } }),
+    note: '下一届直接用，改日期即可',
+  }, null);
+
+  /* ⑧ 赛中异常工单 */
+  db.insert('ct_issue', {
+    contest_id: campusId, member_id: campusMemberIds[0] || null, team_id: campusTeams[0] || null,
+    issue_type: 'judge_error', title: 'C 题提交后一直显示 Pending',
+    description: '封榜前 3 分钟提交，直到结束都没有判题结果。', status: 'resolved',
+    handler: coach.name, resolution: 'OJ 队列积压，赛后重判通过，已补记罚时。', resolved_at: d(-21),
+  }, null);
+  db.insert('ct_issue', {
+    contest_id: campusId, member_id: campusMemberIds[3] || null, team_id: campusTeams[1] || null,
+    issue_type: 'account', title: '账号无法登录比赛系统', description: '输入学号提示密码错误。', status: 'open',
+  }, null);
+
+  /* ⑨ 签到码与签到记录 */
+  db.insert('ct_checkin_code', { contest_id: campusId, code: '246810', expire_at: d(-22), issued_by: coach.name, issued_at: d(-22), used_count: campusMemberIds.length, status: 'expired' }, null);
+  db.insert('ct_checkin_code', { contest_id: onlineId, code: '135790', expire_at: d(6), issued_by: coach.name, issued_at: d(-1), used_count: 0, status: 'active' }, null);
+  campusMemberIds.forEach((mid, i) => db.insert('ct_checkin', {
+    contest_id: campusId, member_id: mid, team_id: campusTeams[Math.floor(i / 3)] || null,
+    method: i % 4 === 0 ? 'manual' : 'code', code: i % 4 === 0 ? null : '246810',
+    station: '东九楼一层签到台', status: i % 5 === 0 ? 'late' : 'present', checked_at: d(-22),
+    operator: i % 4 === 0 ? coach.name : mid, remark: i % 5 === 0 ? '堵车迟到 10 分钟' : null,
+  }, null));
+
+  /* ⑩ 滚榜状态 */
+  db.update('ct_contest', campusId, { board_state: 'final', board_reveal: campusResults.length, freeze_at: d(-22), public_rank: 1 }, null);
+  db.update('ct_contest', onlineId, { board_state: 'live', board_reveal: 0, public_rank: 1 }, null);
+
+  /* ⑪ 查重结果（外部工具导入） */
+  if (campusTeams.length >= 2) {
+    db.insert('ct_similarity', {
+      contest_id: campusId, team_a_id: campusTeams[0], team_b_id: campusTeams[1],
+      problem_code: 'C', similarity: 0.93, tool: 'MOSS', verdict: 'accepted',
+      handler: coach.name, handle_note: '两份代码 80% 结构相同，认定为共享模板，扣分处理。', handled_at: d(-21),
+      imported_by: coach.name, imported_at: d(-21),
+    }, null);
+    db.insert('ct_similarity', {
+      contest_id: campusId, team_a_id: campusTeams[0], team_b_id: campusTeams[1],
+      problem_code: 'A', similarity: 0.62, tool: 'MOSS', verdict: 'rejected',
+      handler: coach.name, handle_note: '签到题写法趋同，属正常情况。', handled_at: d(-21),
+      imported_by: coach.name, imported_at: d(-21),
+    }, null);
+    db.insert('ct_similarity', {
+      contest_id: campusId, team_a_id: campusTeams[1], team_b_id: campusTeams[0],
+      problem_code: 'E', similarity: 0.88, tool: 'MOSS', verdict: 'pending',
+      imported_by: coach.name, imported_at: d(-20),
+    }, null);
+  }
+
+  /* 14. 招新（覆盖各流程节点） */
+  const APPLICANTS = [
+    { name: '顾一', stage: 'submitted' }, { name: '钱二', stage: 'submitted' }, { name: '汤三', stage: 'first_review' },
+    { name: '唐四', stage: 'written' }, { name: '贺五', stage: 'interview' }, { name: '黄六', stage: 'score' },
+    { name: '林七', stage: 'publicity' }, { name: '刀八', stage: 'confirm' }, { name: '邓九', stage: 'admitted' },
+    { name: '岑十', stage: 'rejected' }, { name: '莫十一', stage: 'rejected' },
+  ];
+  APPLICANTS.forEach((a, i) => {
+    const written = ['submitted', 'first_review'].includes(a.stage) ? null : ri(40, 98);
+    const interview = ['written', 'submitted', 'first_review'].includes(a.stage) ? null : ri(50, 96);
+    const total = written !== null && interview !== null ? Number((written * 0.4 + interview * 0.6).toFixed(2)) : null;
+    const id = db.insert('mem_apply', {
+      apply_no: `AP${String(i + 1).padStart(5, '0')}`, name: a.name, student_no: `2025${String(1100000 + i * 211).slice(-7)}`,
+      college: pickOne(COLLEGES), major: pickOne(MAJORS), grade: '2025',
+      phone: `13${ri(1000000000, 9999999999)}`.slice(0, 11), email: `new${i + 1}@mail.scun.edu.cn`,
+      direction: pickOne(DIRECTIONS), source: pickOne(['新生群', '线下宣讲', '师兄推荐']), self_intro: '高中信息学竞赛经历，希望加入协会系统训练',
+      stage: a.stage === 'first_review' ? 'submitted' : a.stage,
+      first_review_by: ['submitted'].includes(a.stage) ? null : directorSample.name,
+      first_review_opinion: ['submitted'].includes(a.stage) ? null : '学号与年级校验通过，无重复报名',
+      first_review_at: ['submitted'].includes(a.stage) ? null : d(-3),
+      written_score: written, interview_score: interview, total_score: total,
+      publicity_round: a.stage === 'publicity' ? '第一批' : null,
+      publicity_start: a.stage === 'publicity' ? d(-1) : null, publicity_end: a.stage === 'publicity' ? d(2) : null,
+      confirm_at: a.stage === 'confirm' || a.stage === 'admitted' ? d(-1) : null,
+      fee_paid: a.stage === 'admitted' ? 1 : 0,
+      reject_reason: a.stage === 'rejected' ? pickOne(['笔试未达 60 分', '面试缺勤']) : null,
+      rank_no: total !== null ? ri(1, 11) : null,
+    }, null);
+    const nodes = ['submitted', 'first_review', 'written', 'interview', 'score', 'publicity', 'confirm', 'admitted'];
+    const upto = nodes.indexOf(a.stage);
+    nodes.slice(0, Math.max(1, upto + 1)).forEach((n, idx) => db.insert('mem_apply_log', {
+      apply_id: id, node: n, operator: idx === 0 ? a.name : pickOne([directorSample.name, coach.name, president.name]),
+      action: { submitted: '提交报名', first_review: '初审通过', written: '完成笔试', interview: '完成面试', score: '综合评定', publicity: '发布公示', confirm: '本人确认', admitted: '录取入会' }[n],
+      opinion: n === 'score' ? `综合成绩 ${total}` : null,
+    }, null));
+    if (a.stage === 'admitted') {
+      const mid = db.insert('mem_member', {
+        code: db.nextCode('mem_member', 'code', 'MEM'), name: a.name, student_no: `2025${String(1100000 + i * 211).slice(-7)}`,
+        college: pickOne(COLLEGES), major: pickOne(MAJORS), grade: '2025', phone: `13${ri(1000000000, 9999999999)}`.slice(0, 11),
+        member_type: 'observer', member_status: 'probation', dept_id: pickOne(depts).id, direction: pickOne(DIRECTIONS),
+        join_at: d(-1), probation_end_at: d(44), school_status: 'studying', remark: `由招新报名 AP${String(i + 1).padStart(5, '0')} 自动建档`,
+      }, null);
+      const certNo = `ICPC-2026-${String(mid).padStart(4, '0')}`;
+      db.insert('mem_cert', { member_id: mid, cert_no: certNo, qr_payload: `icpc-member:${certNo}`, issued_at: d(-1) }, null);
+      db.insert('sys_user', { username: `2025${String(mid).padStart(4, '0')}`, password_hash: auth.hashPassword('123456'), real_name: a.name, member_id: mid, role_code: 'observer', status: 'active' }, null);
+      db.update('mem_apply', id, { member_id: mid }, null);
+    }
+  });
+
+  /* 14.5 电子会员证：在册会员批量制证 + 补办/注销样例 */
+  const certOwner = new Set(db.all('SELECT member_id FROM mem_cert WHERE is_deleted = 0').map((r) => r.member_id));
+  db.all("SELECT id, join_at, member_status FROM mem_member WHERE is_deleted = 0 AND member_status IN ('active','probation') ORDER BY id").forEach((m, i) => {
+    if (certOwner.has(m.id)) return;
+    const year = String(m.join_at || '2026-01-01').slice(0, 4);
+    const certNo = `ICPC-${year}-${String(m.id).padStart(4, '0')}`;
+    db.insert('mem_cert', {
+      member_id: m.id, cert_no: certNo, cert_type: 'electronic', qr_payload: `icpc-member:${certNo}`,
+      issued_at: m.join_at || '2026-01-01', download_count: i % 6 === 0 ? ri(1, 8) : 0,
+    }, null);
+    certOwner.add(m.id);
+  });
+  /* 15. 异动与申诉 */
+  db.insert('mem_change', {
+    member_id: byName['华九'].id, change_type: 'inactivity', reason_type: 'other', reason: '连续 6 周无训练记录，考核 46.6 分',
+    evidence: 'asm_record 自动触发', applicant: coach.name, director_review_by: directorSample.name, status: 'pending',
+  }, null);
+  db.insert('mem_change', {
+    member_id: byName['朱壬'].id, change_type: 'voluntary_withdraw', reason_type: 'study', reason: '备战考研，无法保证训练时间',
+    applicant: byName['朱壬'].name, director_review_by: directorSample.name, approve_by: president.name, approved_at: d(-20),
+    status: 'approved', appeal_deadline: d(-13), permission_revoked: 1, asset_returned: 1, archived_at: d(-20),
+  }, null);
+  db.update('mem_member', byName['朱壬'].id, { member_status: 'withdrawn', withdraw_reason: 'study' }, null);
+  db.insert('mem_change', {
+    member_id: byName['施四'].id, change_type: 'graduate', reason_type: 'graduation', reason: '本科毕业，按章程转为荣誉会员',
+    applicant: '系统自动判定', approve_by: president.name, approved_at: d(-60), status: 'approved', archived_at: d(-60),
+  }, null);
+  db.insert('mem_appeal', {
+    member_id: byName['华九'].id, target_type: 'assessment', target_id: 1, reason: '9 月因急性肠胃炎请假 3 次，考勤分被低估，请求复核',
+    evidence: '校医院证明 + 请假记录', applicant: byName['华九'].name, status: 'pending', deadline: d(5),
+  }, null);
+  db.insert('mem_appeal', {
+    member_id: byName['朱壬'].id, target_type: 'member_change', target_id: 2, reason: '退会后希望保留资料库访问权限',
+    applicant: byName['朱壬'].name, handler: president.name, handle_opinion: '可保留题库只读权限，训练任务权限不予恢复', handle_result: '部分同意', status: 'handled', handled_at: d(-12),
+  }, null);
+
+  /* 16. 通知 */
+  const msgs = [
+    { title: 'CCCC 网络预选赛报名截止提醒', content: `截止 ${contestDefs[1].reg}，请各队长完成行程登记。`, type: 'contest', biz: String(contestIds[1]) },
+    { title: '2027 寒假集训报名开启', content: `${campDefs[1].start} ~ ${campDefs[1].end}，剩余名额 ${20 - 10}，需提交家长知情同意书。`, type: 'camp', biz: String(campIds[1]) },
+    { title: '蓝桥杯校内选拔报名中', content: `截止 ${contestDefs[3].reg}，报名费 300 元/人，学校先行垫付。`, type: 'contest', biz: String(contestIds[3]) },
+    { title: '学期考核结果公示', content: `已公示 ${TERM} 考核结果，异议期至 ${d(3)}。`, type: 'assessment', biz: 'asm' },
+    { title: '招新第一批录取公示', content: '公示期 3 天，如有异议请通过申诉通道提交。', type: 'publicity', biz: 'applies' },
+  ];
+  msgs.forEach((m) => notify.push({ memberIds: activeMembers.map((x) => x.id), title: m.title, content: m.content, msgType: m.type, bizRef: m.biz, sender: coach.name }));
+  db.all('SELECT id FROM ntf_message LIMIT 60').forEach((r, i) => { if (i % 3 === 0) db.update('ntf_message', r.id, { is_read: 1, read_at: d(-1) }, null); });
+
+  /* 17. 证件回收（放在最后，确保读到最终会籍状态）：退会/除名/停权/毕业 → 注销电子证 */
+  db.all("SELECT c.id, m.member_status FROM mem_cert c JOIN mem_member m ON m.id = c.member_id WHERE c.is_deleted = 0 AND c.revoked_at IS NULL AND m.is_deleted = 0 AND m.member_status IN ('withdrawn','expelled','suspended','graduated')").forEach((r) => {
+    db.update('mem_cert', r.id, { revoked_at: d(-ri(5, 60)) }, null);
+  });
+
+  /* 18. 题库域增强演示数据（对应学习通主题讨论 2 的 10 项功能） */
+
+  /* 18.1 知识点：别名（同义词检索）+ 停用（不再新绑定）+ 前置依赖 */
+  leaves.forEach((k, i) => {
+    if (i % 4 === 0) db.update('qb_knowledge', k.id, { alias: `${k.name}、${k.name}专题` }, null);
+  });
+  db.update('qb_knowledge', leaves[leaves.length - 1].id, { status: 'disabled' }, null);
+  db.update('qb_knowledge', leaves[leaves.length - 2].id, { status: 'disabled' }, null);
+  for (let i = 1; i < leaves.length; i += 1) {
+    if (rnd() > 0.6) {
+      db.insert('qb_knowledge_prereq', {
+        knowledge_id: leaves[i].id, prereq_id: leaves[i - 1].id, weight: ri(1, 3),
+        reason: pickOne(['需要先掌握基本写法', '是本章的预处理基础', '面试/周赛高频前置', '题面常与之一并出现']),
+      }, null);
+    }
+  }
+
+  /* 18.2 题目：难度动态校准（正确率驱动的建议，等待复核） */
+  approved.forEach((p, i) => {
+    if (i % 9 === 0) {
+      const done = ri(9, 28); const passed = ri(1, Math.max(2, Math.floor(done * 0.12)));
+      db.update('qb_problem', p.id, {
+        suggest_difficulty: String(Math.min(5, Number(p.difficulty) + 1)), calibrate_status: 'suggested',
+        calibrate_note: `样本 ${done} 人做完，一次通过 ${passed} 人（${(passed / done * 100).toFixed(1)}%）`,
+      }, null);
+    }
+    if (i % 13 === 0) db.update('qb_problem', p.id, { calibrate_status: 'kept', calibrated_by: coach.name, calibrated_at: d(-ri(2, 40)), calibrate_note: '复核认为难度贴合实际，维持不变' }, null);
+  });
+
+  /* 18.3 题目版本快照（历史可回滚） */
+  problems.slice(0, 16).forEach((p) => {
+    const v = ri(1, 3);
+    for (let n = 1; n <= v; n += 1) {
+      db.insert('qb_problem_version', {
+        problem_id: p.id, version_no: n,
+        snapshot: { code: p.code, title: p.title, difficulty: p.difficulty, statement: `第 ${n} 版题面：${p.title}` },
+        changed_fields: n === 1 ? 'title,statement' : pickOne(['statement', 'statement,difficulty', 'sample_io', 'hint']),
+        reason: pickOne(['初始录入', '修正数据范围', '加强测试数据后改题干', '表述歧义修订', '难度重估']),
+      }, null);
+    }
+  });
+
+  /* 18.4 测试用例（一期只管理数据，判题留二期） */
+  approved.slice(0, 24).forEach((p) => {
+    const n = ri(3, 6);
+    for (let j = 0; j < n; j += 1) {
+      const input = j === 0 ? '2\n3 5\n1 2 3\n' : `${ri(1, 200)}\n${Array.from({ length: ri(2, 6) }, () => ri(1, 10000)).join(' ')}\n`;
+      db.insert('qb_testcase', {
+        problem_id: p.id, name: j === 0 ? 'sample_1' : `case_${j + 1}`,
+        input_text: input, output_text: `${ri(-1, 998244352)}\n`, is_sample: j === 0 ? 1 : 0,
+        score: j === 0 ? 0 : Math.round(100 / (n - 1)),
+        description: j === 0 ? '题面样例' : pickOne(['边界 n=1', '随机大数据', '全相同元素', '答案为 0', '取模临界', '反样例 hack']),
+        data_size: Buffer.byteLength(input, 'utf8') + 8,
+      }, null);
+    }
+  });
+
+  /* 18.5 错题本：从训练提交记录派生（做过但没 AC 即错题） */
+  const wrongRows = db.all(`SELECT a.member_id AS mid, ti.problem_id AS pid, MAX(a.done_at) AS at,
+        SUM(a.submit_count) AS sc, SUM(a.accepted_count) AS ac
+      FROM trn_assignment a JOIN trn_task_item ti ON ti.task_id = a.task_id
+      WHERE a.status = 'done' AND ti.problem_id IS NOT NULL AND COALESCE(a.submit_count,0) > COALESCE(a.accepted_count,0)
+      GROUP BY a.member_id, ti.problem_id LIMIT 200`);
+  wrongRows.forEach((r) => {
+    const kn = db.get('SELECT knowledge_id FROM qb_problem_knowledge WHERE problem_id=? ORDER BY is_primary DESC LIMIT 1', [r.pid]);
+    const mastered = rnd() > 0.72 ? 1 : 0;
+    db.insert('qb_wrong_book', {
+      member_id: r.mid, problem_id: r.pid, knowledge_id: kn ? kn.knowledge_id : null,
+      wrong_count: ri(1, 4), first_wrong_at: r.at, last_wrong_at: r.at,
+      wrong_reason: rnd() > 0.3 ? pickOne(['concept', 'thinking', 'impl', 'edge', 'complexity', 'careless', 'timeout']) : null,
+      note: rnd() > 0.78 ? pickOne(['下次先写暴力再优化', '忘了 long long', '这题要看两份题解', '板子没背熟']) : null,
+      source: 'auto', is_mastered: mastered, mastered_at: mastered ? d(-ri(1, 20)) : null, retry_count: ri(0, 3),
+    }, null);
+  });
+
+  /* 18.6 题目收藏与个人题单 */
+  members.slice(0, 16).forEach((m) => {
+    pickSome(approved, ri(2, 7)).forEach((p, i) => db.insert('qb_favorite', {
+      member_id: m.id, problem_id: p.id, group_name: pickOne(['默认收藏', '经典题', '待复盘', '模板题', '考前冲刺']),
+      note: rnd() > 0.8 ? pickOne(['考前再刷', '可作为模板', '讲解用']) : null, sort: i,
+    }, null));
+  });
+
+  /* 18.7 常用检索方案 */
+  [
+    ['周赛常用水题', { status: 'approved', difficulty: '2,3', sort: 'wrong_rate' }, 1],
+    ['待复核题目', { status: 'pending_review' }, 1],
+    ['图论高难题', { difficulty: '4,5', keyword: '图' }, 0],
+    ['出题人我的待办', { status: 'draft' }, 0],
+    ['近半年新题', { status: 'approved', origin: 'Codeforces' }, 1],
+  ].forEach((x, i) => db.insert('qb_search_scheme', {
+    member_id: members[i % 8].id, name: x[0], params: x[1], is_public: x[2], use_count: ri(1, 24),
+  }, null));
+
+  /* 18.8 题目纠错反馈工单 */
+  const FB_CASES = [
+    ['statement', '题面里 n 的范围没写清楚，第二段的 m 与第一段的 n 关系不明确'],
+    ['sample', '样例输出第二组应为 -1，题面写的是 1'],
+    ['weak_data', '数据只有 20 组，纯暴力的 O(n^2) 也能过，建议加 n=2e5 的 hack'],
+    ['answer', '标程在 n=1 时 WA，怀疑特判漏了'],
+    ['link', '外链指向的洛谷题目改版后 404 了'],
+    ['knowledge_tag', '标注为「动态规划」，实际是并查集+贪心'],
+    ['difficulty', '标 3 星偏低，周赛只有 2/40 人做出，建议 4 星'],
+    ['duplicate', '与 P00012 完全一致，只是换了背景'],
+    ['weak_data', '随机数据太强，单调栈优化没被卡'],
+    ['statement', '「不超过 m」是否包含等于 m 存在歧义'],
+  ];
+  FB_CASES.forEach((x, i) => {
+    const p = approved[(i * 7) % approved.length];
+    const m = members[(i * 3) % members.length];
+    const status = pickOne(['pending', 'pending', 'processing', 'resolved', 'resolved', 'rejected']);
+    db.insert('qb_feedback', {
+      feedback_no: `FB${String(i + 1).padStart(4, '0')}`, problem_id: p.id, member_id: m.id, reporter: m.name,
+      feedback_type: x[0], description: `${p.title}：${x[1]}`,
+      evidence: status === 'pending' ? null : pickOne(['附本地 3 组 hack 数据', '附 AC/WA 提交截图说明', '附两份题解对比']),
+      status, handler: status === 'pending' ? null : coach.name,
+      handle_opinion: status === 'resolved' ? '已补数据并更新题面，谢谢反馈' : status === 'rejected' ? '复核后原描述无误，已在 hint 中补充说明' : null,
+      fixed_at: status === 'resolved' ? d(-ri(1, 25)) : null,
+    }, null);
+  });
+
+  /* 18.9 模拟赛套题：已结束一场（含答题数据）+ 进行中一场 + 草稿一场 */
+  const mkPaper = (name, type, status, dur, freeze, picks, offset) => {
+    const pid = db.insert('qb_mock_paper', {
+      code: db.nextCode('qb_mock_paper', 'code', 'MP', 4), name, paper_type: type,
+      pick_mode: 'manual', duration_min: dur, freeze_after_min: freeze,
+      start_at: d(offset), end_at: d(offset + 0.05), status,
+      visibility: 'internal', issue_note: pickOne(['全程计时，禁止跨队讨论', '限时提交，赛后统一解封', '按正式赛流程执行']),
+    }, null);
+    picks.forEach((p, i) => db.insert('qb_mock_paper_item', { paper_id: pid, problem_id: p.id, sort: i + 1, score: pickOne([100, 100, 150, 200]), required: 1 }, null));
+    db.update('qb_mock_paper', pid, { total_score: db.value('SELECT COALESCE(SUM(score),0) AS s FROM qb_mock_paper_item WHERE paper_id=?', [pid]) }, null);
+    return pid;
+  };
+  const done = approved.filter((p, i) => i % 3 === 0).slice(0, 6);
+  const running = approved.filter((p, i) => i % 5 === 2).slice(0, 5);
+  const draft = approved.slice(60, 63);
+  const p1 = mkPaper('秋季学期第 8 周模拟赛（已结束）', 'mock', 'finished', 150, 120, done, -18);
+  const p2 = mkPaper('第 12 周周赛模拟（进行中）', 'weekly', 'running', 120, 90, running, -1);
+  mkPaper('区域赛拉练卷（命制中）', 'special', 'draft', 300, 0, draft, 4);
+
+  const taskFor = (paperId, title, offset, closed) => {
+    const items = db.all('SELECT problem_id, sort FROM qb_mock_paper_item WHERE paper_id=? ORDER BY sort', [paperId]);
+    const t = db.insert('trn_task', {
+      code: db.nextCode('trn_task', 'code', 'TT', 5), title, task_type: 'mock',
+      start_at: d(offset), deadline: d(offset + 0.08), required: 1, status: closed ? 'closed' : 'published',
+    }, null);
+    items.forEach((i) => db.insert('trn_task_item', { task_id: t, problem_id: i.problem_id, required: 1, sort: i.sort }, null));
+    members.slice(0, 22).forEach((m, idx) => {
+      const solved = closed ? ri(0, items.length) : (idx % 3 === 0 ? ri(0, items.length) : 0);
+      const submits = solved + ri(0, 9);
+      db.insert('trn_assignment', {
+        task_id: t, member_id: m.id, status: closed ? 'done' : (idx % 3 === 0 ? 'done' : 'pending'),
+        done_at: closed ? d(offset + 0.06) : (idx % 3 === 0 ? d(offset + 0.06) : null),
+        submit_count: closed ? submits : (idx % 3 === 0 ? submits : 0),
+        accepted_count: closed ? solved : (idx % 3 === 0 ? solved : 0),
+        score: closed ? Math.max(solved * 100 - (submits - solved) * 20, 0) : null,
+      }, null);
+    });
+    return t;
+  };
+  const t1 = taskFor(p1, `【模拟赛】${db.get('SELECT name AS n FROM qb_mock_paper WHERE id=?', [p1]).n}`, -18, true);
+  db.update('qb_mock_paper', p1, { task_id: t1 }, null);
+  const t2 = taskFor(p2, `【模拟赛】${db.get('SELECT name AS n FROM qb_mock_paper WHERE id=?', [p2]).n}`, -1, false);
+  db.update('qb_mock_paper', p2, { task_id: t2 }, null);
+  // 赛后通过率反哺难度校准：给已结束那场里通过率极端的题打建议
+  db.all('SELECT problem_id FROM qb_mock_paper_item WHERE paper_id=?', [p1]).forEach((r) => {
+    const solved = Number(db.value('SELECT COUNT(*) AS c FROM trn_assignment WHERE task_id=? AND accepted_count >= 1 AND is_deleted=0', [t1]) || 0);
+    if (rnd() > 0.55) {
+      db.update('qb_problem', r.problem_id, {
+        calibrate_status: 'suggested', suggest_difficulty: String(Math.min(5, Number(db.get('SELECT difficulty AS d FROM qb_problem WHERE id=?', [r.problem_id]).d) + 1)),
+        calibrate_note: `模拟赛 ${solved} 人做出，区分度偏低，建议升一级`,
+      }, null);
+    }
+  });
+
+  /* 19. 训练域增强演示数据（对应学习通主题讨论 3「训练管理子系统」的 12 项功能） */
+  const nowIso = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+  const weekMonday = (() => { const t = new Date(); const off = (t.getDay() + 6) % 7; return new Date(t.getTime() - off * 864e5).toISOString().slice(0, 10); })();
+
+  /* 19.1 功能① 训练阶段：秋季计划拆三段，并把已有任务归入阶段 */
+  const stageDefs = [
+    { name: '第一阶段·基础语法与模拟', type: 'basic', start: d(-80), end: d(-52), goal: '吃透输入输出、模拟、枚举与排序', require: '阶段任务完成率≥90%，月度测评≥60 分', target: 60 },
+    { name: '第二阶段·算法专题强化', type: 'advance', start: d(-51), end: d(-14), goal: '二分 / DP / 图论三大专题过题量达标', require: '完成率≥85%，错题掌握率≥60%', target: 80 },
+    { name: '第三阶段·赛前冲刺与队伍合练', type: 'sprint', start: d(-13), end: d(40), goal: '五小时全真模拟，队伍分工定型', require: '模拟赛≥4 题，个人规划连续 4 周达标', target: 60 },
+  ];
+  const stageIds = [];
+  stageDefs.forEach((s, i) => {
+    stageIds.push(db.insert('trn_stage', {
+      plan_id: planIds[0], name: s.name, code: db.nextCode('trn_stage', 'code', 'TS', 4), stage_type: s.type,
+      start_date: s.start, end_date: s.end, goal: s.goal, require_note: s.require, target_count: s.target,
+      prev_stage_id: i ? stageIds[i - 1] : null, status: i === 2 ? 'active' : 'archived', sort: i + 1,
+    }, null));
+  });
+  tasks.slice(0, 14).forEach((t, i) => db.update('trn_task', t.id, {
+    stage_id: stageIds[i < 5 ? 0 : (i < 10 ? 1 : 2)], weight: t.type === 'monthly' ? 2 : 1,
+    tier: i === 12 ? 'backup' : null,
+  }, null));
+
+  /* 19.2 功能⑦ 梯队：按平台 rating 分主力/二队/梯队/新秀，毕业转荣誉 */
+  members.forEach((m) => {
+    let tier;
+    if (m.name === coach.name) tier = 'honor';
+    else if (m.member_status === 'graduated') tier = 'honor';
+    else if (m.member_status === 'withdrawn') tier = 'rookie';
+    else {
+      const r = Number(m.rating || 0);
+      tier = r >= 1900 ? 'main' : (r >= 1550 ? 'second' : (r >= 1200 ? 'backup' : 'rookie'));
+    }
+    db.update('mem_member', m.id, { tier }, null);
+  });
+  const tierMembers = (code) => db.all("SELECT id,name FROM mem_member WHERE is_deleted=0 AND tier=?", [code]);
+
+  /* 19.3 功能② 预警规则 + 存量预警（口径与 /training/alerts/scan 一致） */
+  const alertRuleIds = [
+    { name: '截止前 2 天未完成提醒', type: 'deadline_near', threshold: 2, to_member: 1, to_coach: 1, remark: '会员本人 + 教练同时收到站内信' },
+    { name: '逾期满 1 天即预警', type: 'overdue', threshold: 1, to_member: 1, to_coach: 1, remark: '教练端进逾期汇总表' },
+    { name: '连续 7 天无训练打卡', type: 'inactive', threshold: 7, to_member: 1, to_coach: 1, remark: '只看了没练也算落后' },
+    { name: '阶段完成率低于 70%', type: 'stage_lag', threshold: 70, to_member: 0, to_coach: 1, remark: '阶段滞后只提醒教练，避免刷屏' },
+  ].map((r) => db.insert('trn_alert_rule', { name: r.name, rule_type: r.type, threshold: r.threshold, to_member: r.to_member, to_coach: r.to_coach, enabled: 1, remark: r.remark, dept_id: null, tier: null }, null));
+  const overHits = db.all(`SELECT a.member_id, a.task_id, t.title, t.deadline, m.name,
+      CAST(julianday('now') - julianday(t.deadline) AS INTEGER) AS lag_days
+      FROM trn_assignment a JOIN trn_task t ON t.id=a.task_id JOIN mem_member m ON m.id=a.member_id
+      WHERE a.status!='done' AND t.is_deleted=0 AND t.deadline < date('now') ORDER BY t.deadline DESC LIMIT 12`);
+  overHits.forEach((h, i) => {
+    const handled = i % 4 === 0;
+    db.insert('trn_alert', {
+      rule_id: alertRuleIds[1], member_id: h.member_id, task_id: h.task_id, alert_type: 'overdue', level: 'danger',
+      content: `逾期提醒：${h.name} 的训练任务「${h.title}」已逾期 ${h.lag_days} 天（截止 ${h.deadline}），仍未完成`,
+      snapshot: JSON.stringify({ deadline: h.deadline, title: h.title }), status: handled ? 'handled' : 'open',
+      handled_by: handled ? coach.name : null, handled_at: handled ? nowIso() : null,
+      handle_note: handled ? '已单独约谈，本周内补完' : null,
+    }, null);
+  });
+  const inactiveHits = db.all(`SELECT m.id AS member_id, m.name, (SELECT MAX(checkin_date) FROM trn_checkin WHERE member_id=m.id) AS last_day
+      FROM mem_member m WHERE m.is_deleted=0 AND m.member_status IN ('active','probation')
+        AND (SELECT MAX(checkin_date) FROM trn_checkin WHERE member_id=m.id) < date('now','-6 day') LIMIT 4`);
+  inactiveHits.forEach((h) => db.insert('trn_alert', {
+    rule_id: alertRuleIds[2], member_id: h.member_id, task_id: null, alert_type: 'inactive', level: 'warn',
+    content: `连续缺练提醒：${h.name} 自 ${h.last_day || '无记录'} 起未再打卡`, snapshot: JSON.stringify({ last_day: h.last_day }),
+    status: 'open',
+  }, null));
+  db.all(`SELECT a.member_id, a.task_id, t.title, t.deadline, m.name
+      FROM trn_assignment a JOIN trn_task t ON t.id=a.task_id JOIN mem_member m ON m.id=a.member_id
+      WHERE a.status!='done' AND t.is_deleted=0 AND t.deadline BETWEEN date('now') AND date('now','+3 day') LIMIT 6`).forEach((h) => {
+    db.insert('trn_alert', { rule_id: alertRuleIds[0], member_id: h.member_id, task_id: h.task_id, alert_type: 'deadline_near', level: 'info',
+      content: `临期提醒：${h.name} 的「${h.title}」将于 ${h.deadline} 截止，尚未提交完成情况`, snapshot: JSON.stringify({ deadline: h.deadline, title: h.title }), status: 'open' }, null);
+  });
+
+  /* 19.4 功能③ 补卡申请与审批（pending / approved / rejected 三种状态各留样例）+ 打卡内容结构化 */
+  const applyReasons = ['急性肠胃炎在校医院输液，有就诊记录', '代表学校参加数学建模竞赛冲突', '宿舍断电导致漏打卡，实际在自习室训练'];
+  db.all("SELECT c.id, c.member_id, c.checkin_date, c.status, m.name FROM trn_checkin c JOIN mem_member m ON m.id=c.member_id WHERE c.status='absent' ORDER BY c.checkin_date DESC LIMIT 6").forEach((a, i) => {
+    const state = i % 3;
+    const st = ['pending', 'approved', 'rejected'][state];
+    db.update('trn_checkin', a.id, {
+      apply_status: st, apply_reason: applyReasons[i % 3], apply_at: d(-2), want_status: st === 'rejected' ? 'leave' : 'present',
+      status: st === 'approved' ? 'present' : a.status,
+      approver: st === 'pending' ? null : coach.name, approve_at: st === 'pending' ? null : nowIso(),
+      approve_note: st === 'pending' ? null : (st === 'approved' ? '已核实就诊记录，补为出勤' : '未提供佐证材料，维持缺勤，下次请提前报备'),
+    }, null);
+  });
+  db.all('SELECT id FROM trn_checkin ORDER BY checkin_date DESC LIMIT 140').forEach((r, i) => db.update('trn_checkin', r.id, {
+    duration_min: ri(45, 280), solved_count: ri(0, 9),
+    problem_note: i % 4 === 0 ? pickOne(['线段树区间边界写崩', 'DP 状态转移漏了一种情况', '读题没注意数据范围导致爆 int', '并查集路径压缩忘了初始化']) : null,
+  }, null));
+
+  /* 19.5 功能④ 训练复盘（任务/阶段/模拟赛三类，含教练点评与待点评） */
+  const mistakePool = ['读题不仔细，漏看输出格式', '边界条件没考虑空串和单元素', '贪心策略想当然，反例没验', '模板背得不熟，现场手写调了 40 分钟', '爆 int 没开 long long', '对拍脚本没写，交上去才发现'];
+  const improvePool = ['每天固定 2 道题只做边界构造', '建立自己的模板本并周赛强制手写', '提交前先造 3 组极端数据', '错题 48 小时内必须重做一遍', '赛后 24 小时内补题并写复盘'];
+  const doneTasks = tasks.filter((t) => t.deadline < d(-2)).map((t) => ({ ...t, title: (db.get('SELECT title FROM trn_task WHERE id=?', [t.id]) || {}).title || ('#' + t.id) }));
+  pickSome(activeMembers, 12).forEach((m, i) => {
+    const kind = i % 4 === 3 ? 'mockpaper' : (i % 5 === 0 ? 'stage' : 'task');
+    const t = pickOne(doneTasks);
+    const kn = pickSome(leaves, ri(1, 3)).map((k) => k.id);
+    const reviewed = i % 3 !== 0;
+    db.insert('trn_review', {
+      member_id: m.id, kind, task_id: kind === 'task' ? t.id : null, stage_id: kind === 'stage' ? stageIds[i % 3] : null,
+      mock_paper_id: null, contest_id: null,
+      title: kind === 'stage' ? `${stageDefs[i % 3].name} 复盘` : (kind === 'mockpaper' ? `模拟赛（${t.deadline.slice(5)}）复盘` : `题单「${t.title}」复盘`),
+      content: pickOne(['这一期题单以图论为主，最短路两种写法都练到了，建图还是偏慢。', '本周状态压缩 DP 从完全不会到能独立做出 2 题，主要是把枚举子集的模板吃透了。', '模拟赛暴露了心态问题：前两个小时卡在 C 题，导致后面的简单题没时间写。', '计算几何那几道题把叉积方向判断彻底弄清了，但精度处理还是要多练。']),
+      mistakes: JSON.stringify(pickSome(mistakePool, ri(1, 3))),
+      improvements: JSON.stringify(pickSome(improvePool, ri(1, 2))),
+      knowledge_ids: JSON.stringify(kn), problem_ids: JSON.stringify(pickSome(approved, ri(1, 3)).map((p) => p.id)),
+      hours: Number((ri(20, 180) / 30).toFixed(1)), status: reviewed ? 'reviewed' : 'submitted',
+      coach_note: reviewed ? pickOne(['总结到位，下周把对拍脚本补上。', '心态问题很常见，建议按 40 分钟一题设上限。', '把这周的错题重做一遍，下周一抽查。']) : null,
+      coach_member_id: reviewed ? coach.id : null, reviewed_at: reviewed ? d(-ri(1, 6)) : null,
+    }, null);
+  });
+
+  /* 19.6 功能⑤ 任务模板复用 + 定时下发 */
+  const tplDefs = [
+    { name: '每日基础题单（6 题）', type: 'daily', days: 3, desc: '按知识点轮换：单点题 + 一道思维题收尾' },
+    { name: '每周限时赛（5 题）', type: 'weekly', days: 5, desc: '难度 2~4 混合，限时 3 小时，赛后必须写复盘' },
+    { name: '错题重练题单', type: 'daily', days: 7, desc: '从错题本未掌握项抽 8 题，一周内清零' },
+  ];
+  tplDefs.forEach((t) => db.insert('trn_task_template', {
+    name: t.name, code: db.nextCode('trn_task_template', 'code', 'TM', 4), task_type: t.type, duration_days: t.days,
+    description: t.desc, items: JSON.stringify(pickSome(approved, t.name.includes('错题') ? 8 : 6).map((p, i) => ({ problem_id: p.id, knowledge_id: p.knowledgeId, required: 1, sort: i }))),
+    scope_dept_id: null, tier: t.type === 'weekly' ? null : 'rookie', use_count: ri(2, 9),
+  }, null));
+  const scheduledTask = db.insert('trn_task', {
+    code: db.nextCode('trn_task', 'code', 'TT', 5), plan_id: planIds[0], stage_id: stageIds[2], tier: null, team_id: null,
+    template_id: db.value('SELECT id FROM trn_task_template ORDER BY id LIMIT 1'), title: `每日题单·定时下发（${d(1).slice(5)}）`, task_type: 'daily',
+    start_at: d(1), deadline: d(4), required: 1, status: 'scheduled', publish_at: `${d(1)} 09:00:00`, weight: 1,
+  }, null);
+  pickSome(approved, 6).forEach((p, i) => db.insert('trn_task_item', { task_id: scheduledTask, problem_id: p.id, knowledge_id: p.knowledgeId, required: 1, sort: i }, null));
+
+  /* 19.7 功能⑥ 个人训练规划（含被修改过、留旧快照的样例） */
+  const goalPool = ['把 DP 的背包类吃透，错题清零', '图论最短路和生成树各刷 15 题', '提高手速：周赛稳定 3 题', '补齐数论快速幂与同余方程', '专攻字符串，KMP/Hash 模板默写'];
+  const planStatus = ['approved', 'submitted', 'draft', 'approved', 'rejected'];
+  activeMembers.slice(0, 4).concat(pickSome(activeMembers.slice(4), 12)).forEach((m, i) => {
+    const status = planStatus[i % planStatus.length];
+    const kn = pickSome(leaves, ri(1, 3)).map((k) => k.id);
+    db.insert('trn_personal_plan', {
+      member_id: m.id, week_start: i % 5 === 4 ? d(-7) : weekMonday,
+      target_count: ri(8, 26), hour_count: ri(6, 24), knowledge_ids: JSON.stringify(kn),
+      goal: pickOne(goalPool), note: i % 3 === 0 ? '周三晚上有课，训练时间集中在周末' : null,
+      status, revision: i % 4 === 0 ? 2 : 1,
+      prev_snapshot: i % 4 === 0 ? JSON.stringify({ revision: 1, target_count: ri(4, 10), hour_count: ri(3, 8), goal: '目标定低了，本周上调', status: 'draft', at: d(-3) }) : null,
+      coach_note: status === 'approved' ? '目标合理，周末抽查完成质量' : (status === 'rejected' ? '本周题量偏高，先保证正确率再提量' : null),
+      coach_member_id: (status === 'approved' || status === 'rejected') ? coach.id : null,
+      reviewed_at: (status === 'approved' || status === 'rejected') ? d(-1) : null,
+    }, null);
+  });
+
+  /* 19.8 功能⑧ 训练资源库 */
+  const resDefs = [
+    { name: 'ICPC 常用代码模板（并查集/线段树/最短路）', type: 'template', kn: '线段树', vis: 'all', desc: '协会统一模板本，禁止直接在赛场手写未验证版本', rec: ['main', 'second', 'backup'] },
+    { name: '动态规划专题讲义（背包/区间/状压）', type: 'doc', kn: '动态规划', vis: 'all', desc: '含 24 道经典例题与状态转移推导过程', rec: ['second', 'backup'] },
+    { name: '图论专题讲解录屏', type: 'video', kn: '最短路', vis: 'formal', desc: '内部培训回放，1 小时 20 分', rec: ['second'] },
+    { name: 'Codeforces 1500 分题单（30 题）', type: 'link', kn: '贪心', vis: 'all', desc: 'https://codeforces.com/problemset?order=BY_RATING_ASC&tags=greedy', rec: ['backup', 'rookie'] },
+    { name: '区域赛真题逐题题解', type: 'note', kn: '模拟', vis: 'formal', desc: '含多种写法对比与坑点标注', rec: ['main'] },
+    { name: '快速幂与模运算笔记', type: 'note', kn: '数论', vis: 'all', desc: '新人友好版，附 5 道入门练习', rec: ['rookie'] },
+    { name: '对拍脚本模板（Windows/Linux）', type: 'template', kn: '模拟', vis: 'all', desc: '随机数据生成器 + 暴力验证，赛前排雷必备', rec: ['main', 'second'] },
+    { name: '新人入门训练路径（第一阶段）', type: 'doc', kn: '枚举', vis: 'internal', desc: '观察会员 8 周入门路线，含转正考核标准', rec: ['rookie'] },
+  ];
+  resDefs.forEach((r, i) => {
+    const kn = db.get('SELECT id FROM qb_knowledge WHERE name LIKE ? AND is_deleted=0', [`%${r.kn}%`]);
+    db.insert('trn_resource', {
+      name: r.name, code: db.nextCode('trn_resource', 'code', 'TR', 4), res_type: r.type,
+      url: r.type === 'link' ? r.desc : (r.type === 'video' ? 'https://example-scun.internal/vod/trn-00' + (i + 1) : null),
+      attach_id: null, description: r.type === 'link' ? '外部题单，登录后按顺序刷' : r.desc,
+      knowledge_id: kn ? kn.id : null, stage_id: i % 3 === 0 ? stageIds[i % 3] : null, task_id: i === 1 ? tasks[3].id : null,
+      visibility: r.vis, download_count: ri(3, 86), recommended_for: JSON.stringify(r.rec),
+    }, null);
+  });
+
+  /* 19.9 功能⑨ 训练积分：权重可配 + 按启用规则结算留档（与 /training/points/calc 同口径） */
+  const pointRuleId = db.insert('trn_point_rule', {
+    name: '默认权重（讨论区第 35 楼口径）', period: TERM, w_attend: 20, w_task: 30, w_contest: 30, w_test: 20, enabled: 1,
+    note: '考勤 20 / 题单 30 / 周赛 30 / 测试 20，四项合计 100',
+  }, null);
+  db.insert('trn_point_rule', { name: '冲刺期加大周赛权重', period: TERM, w_attend: 15, w_task: 25, w_contest: 40, w_test: 20, enabled: 0, note: '备用方案，区域赛前一个月切换' }, null);
+  const resourceMod = require('../modules/resource');
+  activeMembers.forEach((m) => {
+    const dims = resourceMod.helpers.rawDims(m.id, TERM);
+    const p = { attend: dims.attend.score * 20 / 100, task: dims.task.score * 30 / 100, contest: dims.contest.score * 30 / 100, test: dims.test.score * 20 / 100 };
+    const total = Number((p.attend + p.task + p.contest + p.test).toFixed(2));
+    db.insert('trn_point', {
+      member_id: m.id, period: TERM, rule_id: pointRuleId,
+      attend_point: Number(p.attend.toFixed(2)), task_point: Number(p.task.toFixed(2)),
+      contest_point: Number(p.contest.toFixed(2)), test_point: Number(p.test.toFixed(2)), total,
+      detail: JSON.stringify({ raw: dims, weighted: p, rule: { name: '默认权重（讨论区第 35 楼口径）', w: [20, 30, 30, 20] } }),
+      calc_at: nowIso(),
+    }, null);
+  });
+
+  /* 19.10 功能⑪ 队伍合练：每队一条队内任务 + 队内分工（读题/主编码/调试） */
+  teamIds.forEach((tid, i) => {
+    const rows = db.all("SELECT id, member_id, seat FROM team_member WHERE team_id=? AND status='active' AND is_deleted=0 ORDER BY seat", [tid]);
+    const roles = ['captain', 'reader', 'coder'];
+    rows.forEach((r, k) => db.update('team_member', r.id, { role: r.seat === 1 ? 'captain' : (roles[(k + 1) % 3] === 'captain' ? 'debugger' : roles[(k + 1) % 3]) }, null));
+    const qid = db.insert('trn_task', {
+      code: db.nextCode('trn_task', 'code', 'TT', 5), plan_id: planIds[0], stage_id: stageIds[2], team_id: tid, tier: 'main',
+      title: `队伍合练·${db.value('SELECT name FROM team_team WHERE id=?', [tid])} 五小时模拟`, task_type: 'mock',
+      start_at: d(-5 + i), deadline: d(1), required: 1, status: 'assigned', weight: 2,
+    }, null);
+    pickSome(approved, 6).forEach((p, idx) => db.insert('trn_task_item', { task_id: qid, problem_id: p.id, knowledge_id: p.knowledgeId, required: 1, sort: idx }, null));
+    rows.forEach((r) => db.insert('trn_assignment', {
+      task_id: qid, member_id: r.member_id, status: i === 0 ? 'done' : 'pending', done_at: i === 0 ? d(-1) : null,
+      submit_count: ri(3, 18), accepted_count: ri(1, 5), score: i === 0 ? ri(60, 95) : null,
+    }, null));
+  });
+  const mainIds = tierMembers('main').map((r) => r.id);
+  if (mainIds.length) {
+    const bt = db.insert('trn_task', {
+      code: db.nextCode('trn_task', 'code', 'TT', 5), plan_id: planIds[0], stage_id: stageIds[2], tier: 'main',
+      title: '主力队冲刺题单（区域赛前两周）', task_type: 'special', start_at: d(-3), deadline: d(11), required: 1, status: 'assigned', weight: 3,
+    }, null);
+    pickSome(approved, 10).forEach((p, idx) => db.insert('trn_task_item', { task_id: bt, problem_id: p.id, knowledge_id: p.knowledgeId, required: 1, sort: idx }, null));
+    mainIds.forEach((id) => db.insert('trn_assignment', { task_id: bt, member_id: id, status: rnd() > 0.4 ? 'done' : 'pending', done_at: rnd() > 0.4 ? d(-1) : null, submit_count: ri(4, 20), accepted_count: ri(2, 8) }, null));
+  }
+
+  /* 19.11 预警与复盘推送（会员端能看到站内信） */
+  const alertSample = db.all("SELECT a.id, a.member_id, a.content FROM trn_alert a WHERE a.status='open' LIMIT 6");
+  alertSample.forEach((a) => notify.push({ memberIds: [a.member_id], title: '训练预警（逾期提醒）', content: a.content, msgType: 'task', bizRef: a.id, sender: '训练预警' }));
+  const reviewSample = db.all("SELECT r.id, r.member_id, r.title FROM trn_review r WHERE r.status='reviewed' LIMIT 5");
+  reviewSample.forEach((r) => notify.push({ memberIds: [r.member_id], title: '复盘已点评', content: `《${r.title}》：${db.value('SELECT coach_note FROM trn_review WHERE id=?', [r.id])}`, msgType: 'system', bizRef: r.id, sender: coach.name }));
+  db.all('SELECT id FROM ntf_message ORDER BY id DESC LIMIT 20').forEach((r, i) => { if (i % 3 === 0) db.update('ntf_message', r.id, { is_read: 1, read_at: d(0) }, null); });
+
+  /* ------------------------------------------------------------- 20. 集训域增强（主题讨论 4 的 15 项） */
+  const winterId = campIds[1];
+  const summerId = campIds[0];
+  const winterApproved = db.all("SELECT member_id AS id FROM camp_signup WHERE camp_id=? AND status='approved' AND is_deleted=0", [winterId]).map((r) => r.id);
+  const summerApproved = db.all("SELECT member_id AS id FROM camp_signup WHERE camp_id=? AND status='approved' AND is_deleted=0", [summerId]).map((r) => r.id);
+  const nameOf = (id) => (db.get('SELECT name FROM mem_member WHERE id=?', [id]) || {}).name || ('会员' + id);
+
+  /* 20.0 营期新增列（签到时段/强度/场地/联络说明） */
+  db.update('camp_camp', summerId, { checkin_slots: JSON.stringify(['morning', 'afternoon', 'evening']), intensity: 'strong', room: '东九 305', contact_note: '带队老师手机 24 小时开机，突发情况先报带队再报学院', current_version: 2 }, null);
+  db.update('camp_camp', winterId, { checkin_slots: JSON.stringify(['morning', 'evening']), intensity: 'standard', room: '东九 302', contact_note: '寒假留校，晚点名 22:00 前必须归寝', current_version: 1 }, null);
+  db.update('camp_camp', campIds[2], { checkin_slots: JSON.stringify(['morning']), intensity: 'standard', room: '实验楼 305', current_version: 1 }, null);
+
+  /* 20.1 寒假集训课表（此前 camp2 无排课，新页面会开天窗） */
+  const winterTopics = [['动态规划状态设计', 'lecture'], ['图论最短路专题', 'lecture'], ['数据结构综合训练', 'lecture'], ['计算几何入门', 'lecture'],
+    ['数论与组合计数', 'lecture'], ['字符串算法', 'lecture'], ['网络流与匹配', 'lecture'], ['冲刺模拟与讲评', 'mock']];
+  let wDay = 0;
+  for (let off = 0; off <= 25; off += 1) {
+    const date = d(49 + off);
+    if (new Date(date).getDay() === 0) continue; // 周日休息，符合讨论区第 12 楼节奏
+    wDay += 1;
+    const tp = winterTopics[(wDay - 1) % winterTopics.length];
+    db.insert('camp_schedule', {
+      camp_id: winterId, day_no: wDay, camp_date: date, start_time: '09:30', end_time: '11:30',
+      course_type: tp[1], topic: `${tp[0]}（第 ${wDay} 天）`, teacher_member_id: wDay % 3 === 0 ? coach.id : byName['王老师'].id, room: '东九 302', conflict: 0,
+      remark: wDay === 8 ? '与区域赛报名截止同日，晚间改为自由训练' : null,
+    }, null);
+    db.insert('camp_schedule', {
+      camp_id: winterId, day_no: wDay, camp_date: date, start_time: '19:00', end_time: '21:30',
+      course_type: wDay % 4 === 0 ? 'mock' : 'train', topic: wDay % 4 === 0 ? `第 ${Math.ceil(wDay / 4)} 场营内模拟赛` : '题单训练 + 每日小结',
+      teacher_member_id: null, room: '东九 302', conflict: 0,
+    }, null);
+  }
+
+  /* 20.2 功能②：把 7 月已有打卡归集到暑假营，并补齐时段与签到码（结营口径与日常训练一致） */
+  const summerDates = [...new Set(db.all("SELECT DISTINCT checkin_date AS x FROM trn_checkin WHERE checkin_date BETWEEN ? AND ? AND is_deleted=0", [campDefs[0].start, campDefs[0].end]).map((r) => r.x))];
+  if (!summerDates.length) {
+    for (let i = 0; i < 12; i += 1) summerDates.push(d(-143 + i * 2));
+    summerApproved.forEach((mid) => summerDates.slice(0, 6).forEach((dt) => db.insert('trn_checkin', {
+      plan_id: campDefs[0].plan, member_id: mid, member_name: nameOf(mid), checkin_date: dt, checkin_type: 'morning',
+      status: ['present', 'present', 'present', 'late', 'leave'][ri(0, 4)], duration_min: ri(150, 280), solved_count: ri(2, 12),
+      problem_note: ri(0, 3) === 0 ? '线段树区间合并边界没吃透' : null,
+    }, null)));
+  }
+  summerDates.forEach((dt) => {
+    const rows = db.all("SELECT * FROM trn_checkin WHERE checkin_date=? AND is_deleted=0", [dt]);
+    rows.forEach((r, i) => db.update('trn_checkin', r.id, { camp_id: summerId, slot: r.checkin_type || (i % 2 ? 'evening' : 'morning'), checkin_code: `S${String(dt).replace(/-/g, '').slice(4)}${(i % 2 ? 'E' : 'M')}` }, null));
+  });
+
+  /* 20.3 功能①：营内模拟赛打包（绑定营期 + 第几场 + 赛后讲评要点 + 成绩落到 trn_assignment） */
+  const campPapers = [
+    { camp: summerId, no: 1, name: '暑假集训第 1 场模拟赛（DP + 图论）', st: 'finished', start: -140 },
+    { camp: summerId, no: 2, name: '暑假集训第 2 场模拟赛（数据结构综合）', st: 'finished', start: -130 },
+    { camp: winterId, no: 1, name: '寒假集训热身赛（签到与难度校准）', st: 'draft', start: 52 },
+  ];
+  const campPaperIds = campPapers.map((p, idx) => {
+    const pid = db.insert('qb_mock_paper', {
+      code: db.nextCode('qb_mock_paper', 'code', 'MP', 4), name: p.name, paper_type: 'camp', pick_mode: 'manual',
+      total_score: 500, duration_min: 300, freeze_after_min: 270, start_at: `${d(p.start)} 19:00:00`, end_at: `${d(p.start + 1)} 00:00:00`,
+      visibility: 'internal', status: p.st, issue_note: '营内统一开赛，赛后当晚讲评', camp_id: p.camp, round_no: p.no,
+      standings_note: p.st === 'finished' ? `本场均分 ${ri(58, 76)}，主要失分点：${pickOne(['边界条件', '状态转移漏情况', '读题误解', '超时优化'])}；讲评材料已归档到资料库` : null,
+    }, null);
+    const tkId = db.insert('trn_task', {
+      code: db.nextCode('trn_task', 'code', 'TT', 5), plan_id: p.camp === summerId ? campDefs[0].plan : campDefs[1].plan, camp_id: p.camp,
+      title: p.name, task_type: 'mock', start_at: d(p.start), deadline: d(p.start + 1), required: 1, status: p.st === 'finished' ? 'finished' : 'assigned', weight: 2, tier: 'main',
+    }, null);
+    db.update('qb_mock_paper', pid, { task_id: tkId }, null);
+    const list = idx === 1 ? pickSome(approved, 6) : pickSome(approved, 5);
+    list.forEach((q, k) => db.insert('qb_mock_paper_item', { paper_id: pid, problem_id: q.id, sort: k + 1, score: k === 0 ? 100 : 200, required: k < 4 ? 1 : 0 }, null));
+    const pool = p.camp === summerId ? summerApproved : winterApproved;
+    pool.forEach((mid, k) => db.insert('trn_assignment', {
+      task_id: tkId, member_id: mid, status: p.st === 'finished' ? (k % 9 === 8 ? 'pending' : 'done') : 'pending',
+      done_at: p.st === 'finished' ? `${d(p.start)} 21:${String(ri(10, 59)).padStart(2, '0')}:00` : null,
+      submit_count: ri(8, 42), accepted_count: ri(1, 6), score: p.st === 'finished' ? ri(45, 98) : null,
+    }, null));
+    return pid;
+  });
+
+  /* 20.4 功能⑦：每日训练小结（trn_review kind='day'，含教练点评与提交率缺口） */
+  const dailyPool = summerApproved.slice(0, 10);
+  for (let day = 1; day <= 5; day += 1) {
+    dailyPool.forEach((mid, i) => {
+      if (day === 5 && i > 4) return; // 制造"第 5 天有人没交"的真实缺口
+      db.insert('trn_review', {
+        member_id: mid, kind: 'day', camp_id: summerId, day_no: day, title: `2026 暑假集训 第 ${day} 天小结`,
+        content: `今天完成${pickOne(['二维前缀和', '最短路三种建图', '树状数组区间修改', '单调栈求贡献', '01 背包变形'])}相关 6 题，${pickOne(['独立 AC 4 题', '独立 AC 3 题，2 题看了题解', '只做出 2 题'])}。`,
+        mistakes: JSON.stringify([pickOne(['long long 漏写导致爆 int', '数组下标从 1 开始忘了清空', '优先队列比较符号写反'])]),
+        improvements: JSON.stringify(['当天错题次日重做', '模板整理进个人知识库']),
+        hours: Number((ri(60, 100) / 10).toFixed(1)), status: day <= 3 ? 'reviewed' : 'submitted',
+        coach_note: day <= 3 ? pickOne(['节奏可以，把错题订正做扎实', '注意边界，明天讲评重点看你这两题', '状态设计思路是对的，继续保持']) : null,
+        coach_member_id: day <= 3 ? coach.id : null, reviewed_at: day <= 3 ? `${d(-140 + day)} 22:10:00` : null,
+      }, null);
+    });
+  }
+
+  /* 20.5 功能③：集训请假与销假（覆盖待审/通过/驳回/已销假四种状态） */
+  const leaveDefs = [
+    { m: summerApproved[0], type: 'sick', st: 'approved', note: '批准，返校后补交校医院证明' },
+    { m: summerApproved[1], type: 'public', st: 'approved', note: '代表学校参加数学建模竞赛，注意补齐签到' },
+    { m: summerApproved[2], type: 'affair', st: 'pending', note: null },
+    { m: summerApproved[3], type: 'affair', st: 'rejected', note: '连续第三次同理由请假，本营不予批准' },
+    { m: winterApproved[0], type: 'other', st: 'cancel', note: '批准，已提前归队销假' },
+  ];
+  const leaveIds = leaveDefs.map((v, i) => db.insert('camp_leave', {
+    camp_id: i < 4 ? summerId : winterId, member_id: v.m, leave_type: v.type,
+    start_date: d(i < 4 ? -138 + i * 3 : 55 + i), end_date: d(i < 4 ? -137 + i * 3 : 56 + i),
+    slots: i === 1 ? JSON.stringify(['morning', 'afternoon']) : null,
+    reason: pickOne(['发烧 38.5 度，需要就医', '代表学校参加学科竞赛', '家中有事需返乡', '需要参加驾照考试', '肠胃不适在医务室观察']),
+    evidence: v.type === 'sick' ? 'sys_attachment: 校医院就诊记录.jpg' : (v.type === 'public' ? 'sys_attachment: 竞赛参赛通知.pdf' : null),
+    status: v.st, approver: v.st === 'pending' ? null : coach.name,
+    approve_at: v.st === 'pending' ? null : d(i < 4 ? -139 + i * 3 : 54), approve_note: v.note,
+    cancel_at: v.st === 'cancel' ? d(57) : null, cancel_note: v.st === 'cancel' ? '已归队，实际请假 2 天' : null,
+  }, null));
+
+  /* 20.6 功能④：定向公告与已读回执（含紧急置顶与要求回执） */
+  const noticeDefs = [
+    { t: 'all', title: '寒假集训报到须知', lv: 'urgent', ack: 1, c: '1 月 18 日 08:30 东九 302 报到，携带学生证与知情同意书原件；未按时报到按弃权处理，名额顺延给候补。' },
+    { t: 'tier', title: '主力队：加练安排', lv: 'normal', ack: 1, c: '每周三晚 19:00 增加一场五小时团队模拟，主力队必须参加，请假走线上审批。' },
+    { t: 'all', title: '机房用电与考勤规则重申', lv: 'normal', ack: 0, c: '签到码当日有效，不得代签；发现一次代签双方均记违纪。' },
+  ];
+  const noticeIds = noticeDefs.map((v, i) => db.insert('camp_notice', {
+    camp_id: i === 0 ? winterId : summerId, title: v.title, content: v.c, target: v.t,
+    target_value: v.t === 'tier' ? JSON.stringify(['main']) : null, level: v.lv, need_ack: v.ack,
+    publisher: coach.name, published_at: d(i < 2 ? -145 : 46) + ' 09:00:00',
+    read_count: 0, total_count: 0, remind_count: i === 0 ? 1 : 0,
+  }, null));
+
+  /* 20.7 功能⑪：物资台账 + 领用归还流水（只做台账，不做进销存） */
+  const matDefs = [
+    { n: '《算法竞赛入门到进阶》讲义', t: 'book', q: 24, u: '本', place: '东九 302 器材柜', issued: 16 },
+    { n: '集训每日题单打印件', t: 'handout', q: 300, u: '份', place: '东九 302', issued: 0 },
+    { n: '备用机械键盘', t: 'device', q: 6, u: '把', place: '器材柜 A2', issued: 4 },
+    { n: '草稿纸', t: 'consumable', q: 40, u: '本', place: '东九 302', issued: 9 },
+    { n: '队服（冬款）', t: 'uniform', q: 20, u: '件', place: '器材柜 B1', issued: 6 },
+  ];
+  const matIds = matDefs.map((v, i) => {
+    const issued = v.issued;          // 改成固定值：流水分支要可复现，不能靠随机数决定有没有归还样本
+    return db.insert('camp_material', {
+      camp_id: i % 2 ? winterId : summerId, code: db.nextCode('camp_material', 'code', 'CM', 4), name: v.n, mat_type: v.t,
+      spec: v.t === 'book' ? '第 2 版' : (v.t === 'uniform' ? 'L/XL 各半' : null), unit: v.u,
+      qty_total: v.q, qty_issued: issued, keeper_member_id: [president.id, byName['李四'].id][i % 2], place: v.place,
+      status: issued ? 'issued' : 'in_stock', remark: v.t === 'device' ? '借用需在台账登记，损坏照价赔偿' : null,
+    }, null);
+  });
+  // 流水必须把四个分支都铺出来：在借未还 / 归还完好 / 归还损坏 / 换发 / 遗失报废，
+  // 否则台账只有 borrow 一种动作，答辩时看不出归还与报损链路是否真的通。
+  const MODES = ['open', 'returned', 'damaged', 'exchange', 'lost'];
+  matIds.forEach((mid, i) => {
+    const m = db.get('SELECT * FROM camp_material WHERE id=?', [mid]);
+    const pool = m.camp_id === summerId ? summerApproved : winterApproved;
+    const n = Number(m.qty_issued || 0);
+    const consumable = m.mat_type === 'handout' || m.mat_type === 'consumable';   // 一次性发放，不涉及归还
+    const summer = m.camp_id === summerId;
+    const bDay = summer ? -144 : -9;    // camp2 未开营，这段是开营前的预发（教材/队服）
+    const rDay = summer ? -114 : -3;
+    const dueDay = summer ? -113 : 20;
+    for (let k = 0; k < n && k < pool.length; k += 1) {
+      const mode = consumable ? 'returned' : MODES[k % MODES.length];
+      const cond = mode === 'damaged' || mode === 'lost' ? mode : 'good';
+      const closed = mode !== 'open';
+      const noteByMode = {
+        open: '长期使用，结营统一回收',
+        returned: consumable ? '一次性发放，无需归还' : '按期归还，物品完好',
+        damaged: '书角浸水 / 键帽失灵，已登记损坏并说明经过',
+        exchange: '旧件故障已回收，同日换发一件',
+        lost: '外出赛训期间遗失，已报备并按规定赔偿',
+      };
+      db.insert('camp_material_record', {
+        material_id: mid, camp_id: m.camp_id, member_id: pool[k], action: 'borrow', qty: 1,
+        borrow_at: `${d(bDay)} 09:20:00`, due_date: consumable ? null : d(dueDay),
+        return_at: closed ? `${d(rDay)} 17:00:00` : null,
+        item_condition: cond, note: noteByMode[mode],
+      }, null);
+      if (mode === 'returned' || mode === 'damaged') {
+        db.insert('camp_material_record', {
+          material_id: mid, camp_id: m.camp_id, member_id: pool[k], action: 'return', qty: 1,
+          borrow_at: `${d(bDay)} 09:20:00`, due_date: consumable ? null : d(dueDay), return_at: `${d(rDay)} 17:00:00`,
+          item_condition: cond, note: mode === 'damaged' ? '归还时验收为有损坏，已记入台账' : '归还验收完好',
+        }, null);
+      }
+      if (mode === 'exchange') {
+        db.insert('camp_material_record', {
+          material_id: mid, camp_id: m.camp_id, member_id: pool[k], action: 'exchange', qty: 1,
+          borrow_at: `${d(rDay)} 17:10:00`, due_date: d(dueDay + 30), return_at: null,
+          item_condition: 'good', note: `换发：旧件${dict.dictLabel('item_condition', 'damaged')}，新件同日再借出 1 件`,
+        }, null);
+      }
+      if (mode === 'lost') {
+        db.insert('camp_material_record', {
+          material_id: mid, camp_id: m.camp_id, member_id: pool[k], action: 'lost', qty: 1,
+          borrow_at: `${d(bDay)} 09:20:00`, due_date: d(dueDay), return_at: `${d(rDay)} 17:00:00`,
+          item_condition: 'lost', note: noteByMode.lost,
+        }, null);
+      }
+    }
+    // 台账回算：在借数 = 未结的领用/换发条数；遗失件数从总数里扣掉，保持「总数 - 在借 = 可用」
+    const openCnt = Number(db.value("SELECT COUNT(*) AS c FROM camp_material_record WHERE material_id=? AND action IN ('borrow','exchange') AND return_at IS NULL AND is_deleted=0", [mid]) || 0);
+    const lostCnt = Number(db.value("SELECT COUNT(*) AS c FROM camp_material_record WHERE material_id=? AND action='lost' AND is_deleted=0", [mid]) || 0);
+    if (openCnt || lostCnt) {
+      db.update('camp_material', mid, {
+        qty_issued: openCnt,
+        qty_total: Math.max(1, Number(m.qty_total || 0) - lostCnt),
+        status: openCnt ? 'issued' : (lostCnt ? 'broken' : 'returned'),
+      }, null);
+    }
+  });
+
+  /* 20.8 功能⑮/⑧：住宿登记 + 紧急联系人 + 花名册 */
+  const dormNames = ['张三', '李四', '王五', '孙七', '周八', '吴九', '郑十', '冯甲'];
+  winterApproved.forEach((mid, i) => {
+    const m = db.get('SELECT * FROM mem_member WHERE id=?', [mid]);
+    db.insert('camp_member_extra', {
+      camp_id: winterId, member_id: mid,
+      room_no: i < 6 ? `梅园 7 栋 ${301 + Math.floor(i / 2)}` : null, bed_no: i < 6 ? (i % 2 ? '上铺' : '下铺') : null,
+      live_type: i < 4 ? 'dorm' : (i < 6 ? 'stay' : 'commute'),
+      join_status: i === 7 ? 'pending' : (i === 6 ? 'leave' : 'confirmed'),
+      emergency_name: pickOne(['张建军', '李秀英', '王志强', '赵敏华']), emergency_phone: `138${String(ri(10000000, 99999999))}`,
+      emergency_relation: pickOne(['父亲', '母亲']),
+      health_note: i === 2 ? '有过敏性鼻炎，机房灰尘大需备口罩' : null,
+      diet_note: i === 4 ? '不吃辣' : null, bus_info: i === 6 ? '腊月二十八 21:40 到武汉站，需确认留校' : null,
+      remark: i < 6 ? null : '走读/留校，考勤按同一口径统计',
+    }, null);
+    if (m) void dormNames;
+  });
+  summerApproved.slice(0, 8).forEach((mid, i) => db.insert('camp_member_extra', {
+    camp_id: summerId, member_id: mid, live_type: 'stay', join_status: i === 7 ? 'injury' : 'confirmed',
+    emergency_name: pickOne(['陈国平', '刘桂芳', '杨涛']), emergency_phone: `139${String(ri(10000000, 99999999))}`,
+    emergency_relation: pickOne(['父亲', '母亲', '兄长']),
+    health_note: i === 3 ? '脚踝旧伤，避免长时间站立排队' : null, remark: null,
+  }, null));
+
+  /* 20.9 功能⑧：安全报备与处置闭环（含外出报备/夜不归宿/突发处置） */
+  const safetyDefs = [
+    { m: winterApproved[0], t: 'check_in', risk: 'low', st: 'confirmed', c: '08:20 到东九 302 完成报到，行李寄存后参加开幕式。' },
+    { m: winterApproved[1], t: 'outing', risk: 'mid', st: 'handled', c: '需外出到校外打印店取讲义，预计 1 小时返回，结伴同行。', h: '已电话确认去向，要求 21:00 前归寝并群内报平安。' },
+    { m: winterApproved[2], t: 'night_absent', risk: 'high', st: 'reported', c: '22:30 晚点名未到宿舍，室友称其未回。', h: null },
+    { m: summerApproved[0], t: 'incident', risk: 'mid', st: 'closed', c: '机房停电 20 分钟，训练中断，无人员受伤。', h: '已联系后勤修复，当日 19:00 恢复；中断时间顺延到晚间时段补足。' },
+    { m: summerApproved[3], t: 'stay', risk: 'low', st: 'confirmed', c: '周六留校自习，不在宿舍过夜。', h: '已登记留校名单并通知宿管。' },
+  ];
+  safetyDefs.forEach((v, i) => {
+    const sid = db.insert('camp_safety_report', {
+      camp_id: v.t === 'check_in' || v.t === 'outing' || v.t === 'night_absent' ? winterId : summerId,
+      member_id: v.m, report_type: v.t, occur_date: d(v.camp_id === winterId ? 49 + i : -140 + i), occur_time: `${String(ri(8, 22)).padStart(2, '0')}:${pickOne(['00', '20', '35'])}`,
+      place: v.t === 'outing' ? '校外打印店（街道口）' : (v.t === 'incident' ? '东九 305 机房' : null),
+      companion: v.t === 'outing' ? nameOf(winterApproved[3]) : null, contact: `138${String(ri(10000000, 99999999))}`,
+      content: v.c, risk_level: v.risk, status: v.st,
+      handler: v.h ? coach.name : null, handled_at: v.h ? d(v.st === 'closed' ? -138 : 51) : null, handle_note: v.h,
+    }, null);
+    void sid;
+  });
+
+  /* 20.10 功能⑫：资料课件归档到营期与课次 */
+  const winterSchedule = db.all('SELECT * FROM camp_schedule WHERE camp_id=? AND is_deleted=0 ORDER BY camp_date, start_time', [winterId]);
+  const campResDefs = [
+    { n: 'DP 状态设计讲义（含 12 道例题）', t: 'doc', kn: '动态规划' },
+    { n: '最短路三种建图模板包', t: 'template', kn: '最短路' },
+    { n: '第 1 场模拟赛讲评录屏要点', t: 'video', kn: '模拟赛' },
+    { n: '寒假集训题单总表（v1）', t: 'link', kn: '题单' },
+    { n: 'ICPC 区域赛真题精选（近 3 年）', t: 'doc', kn: '综合' },
+  ];
+  campResDefs.forEach((v, i) => {
+    const s = winterSchedule[i * 3] || null;
+    db.insert('trn_resource', {
+      name: v.n, res_type: v.t, url: `https://pan.example.com/camp/${i + 1}`, description: `${v.n}，对应${s ? s.camp_date : '营内通用'}课次`,
+      knowledge_id: (db.get('SELECT id FROM qb_knowledge WHERE name LIKE ?', [`%${v.kn}%`]) || {}).id || null,
+      visibility: i === 4 ? 'internal' : 'all', recommended_for: v.t, camp_id: winterId, schedule_id: s ? s.id : null, download_count: ri(3, 42),
+    }, null);
+  });
+  db.all('SELECT id FROM camp_schedule WHERE camp_id=? AND course_type=\'lecture\' AND is_deleted=0 LIMIT 4', [winterId]).forEach((s) => db.insert('trn_resource', {
+    name: `${s.id} 号课件·专题讲解`, res_type: 'doc', description: '由课次自动归档', visibility: 'all', camp_id: winterId, schedule_id: s.id, download_count: ri(1, 18),
+  }, null));
+
+  /* 20.11 功能⑬：讲师与课程反馈（含匿名与偏难/偏快信号） */
+  const lectureSch = db.all("SELECT * FROM camp_schedule WHERE camp_id=? AND course_type='lecture' AND is_deleted=0 ORDER BY id LIMIT 3", [winterId]);
+  lectureSch.forEach((s, si) => {
+    winterApproved.slice(0, 7).forEach((mid, i) => {
+      if (si === 2 && i > 3) return;
+      db.insert('camp_course_feedback', {
+        camp_id: winterId, schedule_id: s.id, member_id: mid, teacher_member_id: s.teacher_member_id, course_topic: s.topic,
+        rating: si === 0 ? ri(2, 4) : ri(4, 5),
+        difficulty: si === 0 ? (i < 4 ? 'hard' : 'fit') : (si === 2 ? 'easy' : 'fit'),
+        pace: si === 0 ? (i < 4 ? 'fast' : 'fit') : 'fit',
+        content: si === 0 ? pickOne(['例题跳跃太大，希望中间补一道过渡题', '板书节奏快，来不及抄模板', '内容很充实，希望多给一点自由练习时间']) : pickOne(['讲得清楚，课后题单量合适', '希望增加一场答疑']),
+        anonymous: i % 3 === 0 ? 1 : 0,
+      }, null);
+    });
+  });
+  summerApproved.slice(0, 5).forEach((mid) => db.insert('camp_course_feedback', {
+    camp_id: summerId, member_id: mid, teacher_member_id: coach.id, course_topic: '暑期专题讲解（无课次关联）',
+    rating: ri(3, 5), difficulty: 'fit', pace: 'fit', content: '总体安排合理，模拟赛场次可以再密一些', anonymous: 0,
+  }, null));
+
+  /* 20.12 功能⑨：报名候补队列与拒绝原因（名额 20，已录取 9，制造候补与拒绝样本） */
+  const waitPool = activeMembers.filter((m) => !winterApproved.includes(m.id)).slice(0, 5);
+  waitPool.forEach((m, i) => db.insert('camp_signup', {
+    camp_id: winterId, member_id: m.id, apply_reason: '希望利用寒假系统补强图论与字符串', status: 'pending', tier: null,
+  }, null));
+  waitPool.slice(0, 3).forEach((m, i) => {
+    const s = db.get('SELECT * FROM camp_signup WHERE camp_id=? AND member_id=?', [winterId, m.id]);
+    db.update('camp_signup', s.id, { status: 'waitlist', waitlist_pos: i + 1, tier: m.tier, approved_by: coach.name, approved_at: d(47), reject_reason: '报名材料完整，但名额已满，列入候补队列' }, null);
+  });
+  waitPool.slice(3).forEach((m) => {
+    const s = db.get('SELECT * FROM camp_signup WHERE camp_id=? AND member_id=?', [winterId, m.id]);
+    db.update('camp_signup', s.id, { status: 'rejected', tier: m.tier, approved_by: coach.name, approved_at: d(47), reject_reason: pickOne(['上学期出勤率低于 60%，本期优先保障主力队员', '未提交家长知情同意书且逾期未补', '与已报名的学科竞赛时间完全冲突']) }, null);
+  });
+
+  /* 20.13 功能⑥：计划版本留痕与可复用模板 */
+  const snapOf = (cid) => {
+    const c = db.get('SELECT * FROM camp_camp WHERE id=?', [cid]);
+    return JSON.stringify({
+      camp: { id: c.id, code: c.code, name: c.name, camp_type: c.camp_type, start_date: c.start_date, end_date: c.end_date, location: c.location, quota: c.quota, room: c.room, intensity: c.intensity, checkin_slots: JSON.parse(c.checkin_slots || '[]'), goal: c.goal, on_campus: c.on_campus, contact_note: c.contact_note },
+      schedule: db.all('SELECT day_no, camp_date, start_time, end_time, course_type, topic, room FROM camp_schedule WHERE camp_id=? AND is_deleted=0 ORDER BY camp_date, start_time', [cid])
+        .map((s) => ({ ...s, teacher_name: coach.name, remark: null })),
+    });
+  };
+  const v1 = db.insert('camp_plan_version', {
+    camp_id: winterId, version_no: 1, title: '2027 寒假集训 计划 v1', change_note: '首版：26 天 × 每日 2 个时段，周日休息',
+    snapshot: snapOf(winterId), item_count: Number(db.value('SELECT COUNT(*) AS c FROM camp_schedule WHERE camp_id=? AND is_deleted=0', [winterId]) || 0),
+    is_template: 1, template_code: db.nextCode('camp_plan_version', 'template_code', 'TPL', 3), template_name: '寒假集训标准课表（26 天）',
+    used_count: 1, published_by: coach.name, published_at: d(40) + ' 20:00:00',
+  }, null);
+  db.insert('camp_plan_version', {
+    camp_id: summerId, version_no: 1, title: '2026 暑假集训 计划 v1', change_note: '首版：每天三个时段，含晚间模拟赛',
+    snapshot: snapOf(summerId), item_count: Number(db.value('SELECT COUNT(*) AS c FROM camp_schedule WHERE camp_id=? AND is_deleted=0', [summerId]) || 0),
+    is_template: 1, template_code: db.nextCode('camp_plan_version', 'template_code', 'TPL', 3), template_name: '暑假集训标准课表（21 天）',
+    used_count: 2, published_by: coach.name, published_at: d(-150) + ' 20:00:00',
+  }, null);
+  db.insert('camp_plan_version', {
+    camp_id: summerId, version_no: 2, title: '2026 暑假集训 计划 v2', change_note: '第 12 天与数学建模讲座冲突，模拟赛顺延一天并压缩晚间时长',
+    snapshot: snapOf(summerId), item_count: Number(db.value('SELECT COUNT(*) AS c FROM camp_schedule WHERE camp_id=? AND is_deleted=0', [summerId]) || 0),
+    published_by: coach.name, published_at: d(-141) + ' 21:30:00',
+  }, null);
+  db.update('camp_camp', summerId, { template_from: v1 }, null);
+
+  /* 20.14 功能⑩：集训积分结算结果 + 营内奖惩联动 */
+  const pointPool = summerApproved.slice(0, 10);
+  pointPool.forEach((mid, i) => {
+    const raw = { attend: Number((ri(700, 1000) / 10).toFixed(1)), task: Number((ri(600, 1000) / 10).toFixed(1)), contest: Number((ri(500, 1000) / 10).toFixed(1)), test: Number((ri(480, 960) / 10).toFixed(1)), checkin: ri(10, 21), taskDone: ri(6, 14), taskTotal: ri(8, 15), dailies: ri(3, 5) };
+    const w = [20, 30, 30, 20];
+    const parts = [raw.attend * w[0] / 100, raw.task * w[1] / 100, raw.contest * w[2] / 100, raw.test * w[3] / 100].map((x) => Number(x.toFixed(2)));
+    db.insert('trn_point', {
+      member_id: mid, period: '2026 暑假集训', rule_id: db.value('SELECT id FROM trn_point_rule ORDER BY id LIMIT 1'),
+      attend_point: parts[0], task_point: parts[1], contest_point: parts[2], test_point: parts[3],
+      total: Number(parts.reduce((a, b) => a + b, 0).toFixed(2)), camp_id: summerId, calc_at: d(-112) + ' 21:00:00',
+      detail: JSON.stringify({ raw, weighted: parts, campId: summerId, camp: campDefs[0].name, rule: { id: 1, name: '默认权重（讨论区第 35 楼）', w }, calcBy: coach.name }),
+    }, null);
+  });
+  const top = db.get('SELECT member_id, total FROM trn_point WHERE camp_id=? ORDER BY total DESC LIMIT 1', [summerId]);
+  if (top) db.insert('asm_reward_punish', {
+    member_id: top.member_id, type: 'reward', code: 'camp_excellent', title: '2026 暑假集训优秀学员', camp_id: summerId,
+    content: `集训积分 ${top.total} 分居本营第一，考勤全勤且每日小结无缺交，授予集训优秀学员。`,
+    evidence: 'sys_attachment: 集训积分结算表.csv', score_extra: 8, in_composite_eval: 1, status: 'effective',
+    applicant: coach.name, reviewer: president.name, reviewed_at: d(-110), publicity_end: d(-107),
+  }, null);
+  db.insert('asm_reward_punish', {
+    member_id: summerApproved[4], type: 'punish', code: 'camp_violation', title: '代签考勤通报批评', camp_id: summerId,
+    content: '第 9 天晚间时段由他人代签，核实后双方各记一次违纪，取消本期评优资格。',
+    evidence: 'sys_attachment: 签到记录核查说明.txt', score_extra: -5, in_composite_eval: 1, status: 'effective',
+    applicant: coach.name, reviewer: president.name, reviewed_at: d(-133), publicity_end: d(-130),
+  }, null);
+
+  /* 20.15 公告/请假/小结的站内信（学员端能看到待办与回执要求） */
+  noticeIds.forEach((nid, i) => {
+    const pool = i === 0 ? winterApproved : summerApproved;
+    const n = db.get('SELECT * FROM camp_notice WHERE id=?', [nid]);
+    pool.forEach((mid, k) => notify.push({
+      memberIds: [mid], title: `${n.level === 'urgent' ? '【紧急】' : ''}${n.title}`, content: n.content,
+      msgType: 'camp', bizRef: `notice:${nid}`, sender: coach.name,
+    }));
+    db.update('camp_notice', nid, { total_count: pool.length, read_count: i === 0 ? pool.length - 2 : Math.ceil(pool.length / 2) }, null);
+    pool.forEach((mid, k) => { const msg = db.get("SELECT id FROM ntf_message WHERE member_id=? AND biz_ref=? ORDER BY id DESC LIMIT 1", [mid, `notice:${nid}`]); if (msg && k < Number(db.value('SELECT read_count AS c FROM camp_notice WHERE id=?', [nid]))) db.update('ntf_message', msg.id, { is_read: 1, read_at: d(i === 0 ? 47 : -143) }, null); });
+  });
+  leaveIds.forEach((lid, i) => { if (i !== 2) notify.push({ memberIds: [leaveDefs[i].m], title: `集训请假审批结果：${leaveDefs[i].st === 'approved' ? '通过' : leaveDefs[i].st === 'rejected' ? '驳回' : '已销假'}`, content: leaveDefs[i].note || '已处理', msgType: 'camp', bizRef: `leave:${lid}`, sender: coach.name }); });
+  winterApproved.forEach((mid) => notify.push({ memberIds: [mid], title: '待办：补全紧急联系人', content: '寒假集训需登记紧急联系人与住宿方式，请在集训看板内补全。', msgType: 'camp', bizRef: 'extra:emergency', sender: coach.name }));
+
+  console.log('[seed] 完成，数据量统计：');
+  ['mem_member', 'mem_apply', 'mem_cert', 'qb_knowledge', 'qb_problem', 'trn_task', 'trn_assignment', 'trn_checkin', 'trn_score',
+    'camp_camp', 'camp_schedule', 'team_team', 'ct_contest', 'ct_result', 'ct_fee_record', 'asm_record',
+    'pf_capability', 'pf_recommend', 'ntf_message', 'sys_audit', 'sys_user',
+    'qb_wrong_book', 'qb_favorite', 'qb_search_scheme', 'qb_problem_version', 'qb_testcase', 'qb_feedback', 'qb_knowledge_prereq', 'qb_mock_paper',
+    'trn_stage', 'trn_alert_rule', 'trn_alert', 'trn_review', 'trn_task_template', 'trn_personal_plan', 'trn_resource', 'trn_point_rule', 'trn_point',
+    'camp_leave', 'camp_plan_version', 'camp_material', 'camp_material_record', 'camp_member_extra', 'camp_safety_report', 'camp_notice', 'camp_course_feedback'].forEach((t) =>
+    console.log(`   ${t.padEnd(20)} ${db.value(`SELECT COUNT(*) AS c FROM ${t}`)}`));
+  console.log('\n[seed] 演示账号：admin/admin123, president/123456, coach/123456, director/123456, member/123456, observer/123456');
+  console.log('[seed] 启动服务：npm start  →  http://localhost:5178');
+}
+
+main();

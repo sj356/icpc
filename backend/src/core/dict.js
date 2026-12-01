@@ -1,0 +1,509 @@
+/**
+ * 枚举字典（讨论区共识：「枚举全部字典化」）。
+ * 后端校验、前端下拉、报表导出都从这里取，避免各模块各写一套。
+ */
+const DICTS = {
+  member_type: [
+    { code: 'observer', label: '观察会员' },
+    { code: 'formal', label: '正式会员' },
+    { code: 'lab', label: '竞赛实验室成员' },
+    { code: 'honorary', label: '荣誉会员（毕业）' },
+  ],
+  member_status: [
+    { code: 'applied', label: '报名中' },
+    { code: 'probation', label: '观察期' },
+    { code: 'active', label: '在会（正式）' },
+    { code: 'suspended', label: '停权' },
+    { code: 'withdrawn', label: '已退会' },
+    { code: 'expelled', label: '已除名' },
+    { code: 'graduated', label: '已毕业（转荣誉）' },
+  ],
+  apply_stage: [
+    { code: 'submitted', label: '已报名' },
+    { code: 'first_review', label: '资格初审' },
+    { code: 'written', label: '笔试/机试' },
+    { code: 'interview', label: '面试' },
+    { code: 'score', label: '综合评定' },
+    { code: 'publicity', label: '录取公示' },
+    { code: 'confirm', label: '本人确认' },
+    { code: 'admitted', label: '已录取入会' },
+    { code: 'rejected', label: '未通过' },
+  ],
+  change_type: [
+    { code: 'voluntary_withdraw', label: '主动退会' },
+    { code: 'expel', label: '违规除名' },
+    { code: 'inactivity', label: '长期不活跃脱会' },
+    { code: 'graduate', label: '毕业转荣誉会员' },
+    { code: 'reinstate', label: '恢复会籍' },
+  ],
+  withdraw_reason: [
+    { code: 'study', label: '学业压力' },
+    { code: 'interest', label: '兴趣转移' },
+    { code: 'violation', label: '违规违纪' },
+    { code: 'graduation', label: '毕业' },
+    { code: 'other', label: '其他' },
+  ],
+  role_code: [
+    { code: 'super_admin', label: '系统管理员' },
+    { code: 'president', label: '会长' },
+    { code: 'vice_president', label: '副会长' },
+    { code: 'director', label: '部长' },
+    { code: 'coach', label: '教练/指导老师' },
+    { code: 'captain', label: '队长' },
+    { code: 'member', label: '正式会员' },
+    { code: 'observer', label: '观察会员' },
+  ],
+  difficulty: [
+    { code: '1', label: '入门' },
+    { code: '2', label: '校赛签到' },
+    { code: '3', label: '区域赛中等' },
+    { code: '4', label: '区域赛困难' },
+    { code: '5', label: 'WorldFinal' },
+  ],
+  problem_status: [
+    { code: 'draft', label: '草稿' },
+    { code: 'pending_review', label: '待审核' },
+    { code: 'approved', label: '已入库' },
+    { code: 'rejected', label: '已驳回' },
+    { code: 'archived', label: '已归档' },
+  ],
+  plan_type: [
+    { code: 'term', label: '学期计划' },
+    { code: 'holiday', label: '假期计划' },
+    { code: 'camp', label: '集训计划' },
+  ],
+  task_type: [
+    { code: 'daily', label: '每日题单' },
+    { code: 'weekly', label: '周赛' },
+    { code: 'monthly', label: '月度测评' },
+    { code: 'mock', label: '模拟赛' },
+    { code: 'lecture', label: '讲座/专题' },
+  ],
+  checkin_status: [
+    { code: 'present', label: '出勤' },
+    { code: 'late', label: '迟到' },
+    { code: 'leave', label: '请假' },
+    { code: 'absent', label: '缺勤' },
+  ],
+  camp_type: [
+    { code: 'winter', label: '寒假集训' },
+    { code: 'summer', label: '暑假集训' },
+    { code: 'weekend', label: '周末集训' },
+    { code: 'pre_season', label: '赛季前短训' },
+  ],
+  camp_status: [
+    { code: 'planning', label: '筹备' },
+    { code: 'open', label: '报名中' },
+    { code: 'running', label: '开营中' },
+    { code: 'finished', label: '已结营' },
+    { code: 'cancelled', label: '已取消' },
+  ],
+  contest_type: [
+    { code: 'xcpc_regional', label: 'ICPC/CCPC 区域赛' },
+    { code: 'xcpc_online', label: '网络预选赛' },
+    { code: 'campus', label: '校赛' },
+    { code: 'lanqiao', label: '蓝桥杯' },
+    { code: 'other', label: '其他赛事' },
+  ],
+  medal: [
+    { code: 'gold', label: '金奖' },
+    { code: 'silver', label: '银奖' },
+    { code: 'bronze', label: '铜奖' },
+    { code: 'honorable', label: '优胜奖' },
+    { code: 'none', label: '未获奖' },
+  ],
+  rp_type: [
+    { code: 'reward', label: '奖励' },
+    { code: 'punish', label: '惩处' },
+  ],
+  rp_code: [
+    { code: 'excellent_member', label: '优秀会员' },
+    { code: 'excellent_staff', label: '优秀干事' },
+    { code: 'contest_award', label: '竞赛获奖' },
+    { code: 'full_attendance', label: '全勤' },
+    { code: 'warn', label: '警告' },
+    { code: 'notify_criticism', label: '通报批评' },
+    { code: 'expel_suggest', label: '建议除名' },
+  ],
+  appeal_target: [
+    { code: 'assessment', label: '考核结果' },
+    { code: 'reward_punish', label: '奖惩记录' },
+    { code: 'member_change', label: '退会/除名' },
+    { code: 'observation', label: '观察名单' },
+  ],
+  msg_type: [
+    { code: 'admission', label: '录取通知' },
+    { code: 'publicity', label: '公示' },
+    { code: 'assessment', label: '考核' },
+    { code: 'task', label: '训练任务' },
+    { code: 'contest', label: '比赛' },
+    { code: 'camp', label: '集训' },
+    { code: 'system', label: '系统' },
+  ],
+
+  /* ---------- 以下为题库域增强（主题讨论 2 共识）新增枚举 ---------- */
+  knowledge_status: [
+    { code: 'enabled', label: '启用' },
+    { code: 'disabled', label: '停用（不再新绑定）' },
+  ],
+  calibrate_status: [
+    { code: 'none', label: '未校准' },
+    { code: 'suggested', label: '已有建议待复核' },
+    { code: 'confirmed', label: '已按建议改难度' },
+    { code: 'kept', label: '复核后维持原难度' },
+  ],
+  wrong_reason: [
+    { code: 'concept', label: '概念/算法不会' },
+    { code: 'thinking', label: '思路错误' },
+    { code: 'impl', label: '会做但实现出错' },
+    { code: 'edge', label: '边界与特判漏了' },
+    { code: 'complexity', label: '复杂度超限' },
+    { code: 'careless', label: '读题不仔细' },
+    { code: 'timeout', label: '时间不够' },
+  ],
+  feedback_type: [
+    { code: 'statement', label: '题面描述不清/有歧义' },
+    { code: 'sample', label: '样例数据错误' },
+    { code: 'weak_data', label: '测试数据太弱（可水过）' },
+    { code: 'answer', label: '标程/答案错误' },
+    { code: 'link', label: '外链失效' },
+    { code: 'knowledge_tag', label: '知识点标注错误' },
+    { code: 'difficulty', label: '难度标注不符' },
+    { code: 'duplicate', label: '与库内题目重复' },
+  ],
+  feedback_status: [
+    { code: 'pending', label: '待处理' },
+    { code: 'processing', label: '处理中' },
+    { code: 'resolved', label: '已修复' },
+    { code: 'rejected', label: '不成立（已答复）' },
+  ],
+  paper_type: [
+    { code: 'daily', label: '日常训练题单' },
+    { code: 'weekly', label: '周赛' },
+    { code: 'special', label: '专项训练' },
+    { code: 'mock', label: '模拟赛（全程计时）' },
+    { code: 'select', label: '选拔考核卷' },
+    { code: 'camp', label: '营内模拟赛（集训专用）' },
+  ],
+  paper_status: [
+    { code: 'draft', label: '草稿' },
+    { code: 'published', label: '已发布' },
+    { code: 'running', label: '进行中' },
+    { code: 'frozen', label: '已封榜' },
+    { code: 'finished', label: '已结束' },
+    { code: 'archived', label: '已归档' },
+  ],
+  pick_mode: [
+    { code: 'manual', label: '人工选题' },
+    { code: 'auto', label: '按知识点+难度智能组卷' },
+    { code: 'random', label: '随机抽题' },
+    { code: 'wrongbook', label: '从错题本组卷' },
+  ],
+  favorite_group: [
+    { code: '默认收藏', label: '默认收藏' },
+    { code: '经典题', label: '经典题' },
+    { code: '待复盘', label: '待复盘' },
+    { code: '模板题', label: '模板题' },
+    { code: '考前冲刺', label: '考前冲刺' },
+  ],
+  /* ------- 主题讨论 3「训练管理子系统」共识新增（003_trn_ext.sql）------- */
+  stage_type: [
+    { code: 'basic', label: '基础训练期' },
+    { code: 'advance', label: '强化训练期' },
+    { code: 'sprint', label: '赛前冲刺期' },
+    { code: 'adjust', label: '调整补弱期' },
+    { code: 'custom', label: '自定义阶段' },
+  ],
+  stage_status: [
+    { code: 'active', label: '进行中' },
+    { code: 'paused', label: '已暂停' },
+    { code: 'archived', label: '已归档' },
+  ],
+  member_tier: [
+    { code: 'main', label: '主力队' },
+    { code: 'second', label: '二队' },
+    { code: 'backup', label: '梯队后备' },
+    { code: 'rookie', label: '新秀组' },
+    { code: 'honor', label: '荣誉成员' },
+  ],
+  alert_type: [
+    { code: 'deadline_near', label: '临近截止未完成' },
+    { code: 'overdue', label: '已逾期' },
+    { code: 'inactive', label: '长期未训练' },
+    { code: 'stage_lag', label: '阶段进度滞后' },
+  ],
+  alert_status: [
+    { code: 'open', label: '待处理' },
+    { code: 'handled', label: '已督促' },
+    { code: 'ignored', label: '已忽略' },
+  ],
+  apply_status: [
+    { code: 'none', label: '无需审批' },
+    { code: 'pending', label: '待审批' },
+    { code: 'approved', label: '已批准' },
+    { code: 'rejected', label: '已驳回' },
+  ],
+  review_kind: [
+    { code: 'task', label: '任务复盘' },
+    { code: 'stage', label: '阶段复盘' },
+    { code: 'mockpaper', label: '模拟赛复盘' },
+    { code: 'contest', label: '赛事复盘' },
+    { code: 'self', label: '自主总结' },
+  ],
+  review_status: [
+    { code: 'submitted', label: '已提交待查阅' },
+    { code: 'reviewed', label: '教练已点评' },
+  ],
+  personal_plan_status: [
+    { code: 'draft', label: '草稿' },
+    { code: 'submitted', label: '待教练查看' },
+    { code: 'approved', label: '教练已确认' },
+    { code: 'rejected', label: '需重新制定' },
+  ],
+  resource_type: [
+    { code: 'doc', label: '讲义/资料' },
+    { code: 'template', label: '代码模板' },
+    { code: 'video', label: '录屏/回放' },
+    { code: 'link', label: '外部题单' },
+    { code: 'note', label: '题解/笔记' },
+  ],
+  resource_visibility: [
+    { code: 'all', label: '全体可见' },
+    { code: 'formal', label: '仅正式会员' },
+    { code: 'internal', label: '仅内部骨干' },
+  ],
+  team_role: [
+    { code: 'captain', label: '队长（战术与分工）' },
+    { code: 'reader', label: '读题手' },
+    { code: 'coder', label: '主编码' },
+    { code: 'debugger', label: '调试与对拍' },
+    { code: 'member', label: '普通队员' },
+  ],
+
+  /* ------- 以下 12 组：集训管理子系统增强（主题讨论 4「寒假集训管理」） ------- */
+  camp_leave_type: [
+    { code: 'sick', label: '病假' },
+    { code: 'affair', label: '事假' },
+    { code: 'public', label: '公假（课程考试/代表学校）' },
+    { code: 'contest', label: '外出比赛' },
+    { code: 'other', label: '其他' },
+  ],
+  camp_leave_status: [
+    { code: 'pending', label: '待审批' },
+    { code: 'approved', label: '已通过' },
+    { code: 'rejected', label: '已驳回' },
+    { code: 'cancel', label: '已销假（提前归队）' },
+    { code: 'expired', label: '已过期未处理' },
+  ],
+  camp_join_status: [
+    { code: 'pending', label: '待确认' },
+    { code: 'confirmed', label: '正常参训' },
+    { code: 'leave', label: '请假中' },
+    { code: 'injury', label: '伤病调整' },
+    { code: 'quit', label: '中途退出' },
+    { code: 'checked_in', label: '已报到' },
+    { code: 'checked_out', label: '已离营' },
+  ],
+  camp_live_type: [
+    { code: 'dorm', label: '集中住宿' },
+    { code: 'stay', label: '留校（寒假）' },
+    { code: 'commute', label: '走读' },
+    { code: 'offline', label: '线上参训' },
+  ],
+  camp_material_type: [
+    { code: 'book', label: '教材/书籍' },
+    { code: 'handout', label: '打印资料/讲义' },
+    { code: 'device', label: '设备（键鼠/电源）' },
+    { code: 'consumable', label: '耗材（纸笔）' },
+    { code: 'uniform', label: '队服/证件' },
+    { code: 'other', label: '其他' },
+  ],
+  camp_material_action: [
+    { code: 'borrow', label: '领用' },
+    { code: 'return', label: '归还' },
+    { code: 'exchange', label: '换发' },
+    { code: 'lost', label: '遗失/报废' },
+  ],
+  item_condition: [
+    { code: 'good', label: '完好' },
+    { code: 'damaged', label: '有损坏' },
+    { code: 'lost', label: '遗失/报废' },
+  ],
+  camp_report_type: [
+    { code: 'check_in', label: '入营报到' },
+    { code: 'check_out', label: '离营登记' },
+    { code: 'outing', label: '外出报备' },
+    { code: 'stay', label: '留校申报' },
+    { code: 'night_absent', label: '晚归/未归' },
+    { code: 'incident', label: '突发处置' },
+  ],
+  camp_report_status: [
+    { code: 'reported', label: '已报备' },
+    { code: 'confirmed', label: '带队已确认' },
+    { code: 'handled', label: '已处置' },
+    { code: 'closed', label: '已闭环' },
+  ],
+  camp_notice_target: [
+    { code: 'all', label: '全体参训人员' },
+    { code: 'tier', label: '按梯队定向' },
+    { code: 'group', label: '按分组定向' },
+    { code: 'member', label: '指定人员' },
+  ],
+  camp_notice_level: [
+    { code: 'normal', label: '普通公告' },
+    { code: 'urgent', label: '紧急（置顶强提醒）' },
+  ],
+  camp_checkin_slot: [
+    { code: 'morning', label: '上午（早自习）' },
+    { code: 'afternoon', label: '下午（专题训练）' },
+    { code: 'evening', label: '晚间（模拟赛/分享）' },
+  ],
+  camp_intensity: [
+    { code: 'standard', label: '常规强度' },
+    { code: 'strong', label: '强化强度' },
+    { code: 'sprint', label: '赛前冲刺' },
+  ],
+
+  /* ------- 以下 20 组：校赛管理子系统增强（主题讨论 5「校赛管理」49 条回复） ------- */
+  ct_notice_type: [
+    { code: 'normal', label: '赛务通知' },
+    { code: 'schedule', label: '赛程变更' },
+    { code: 'result', label: '结果公示' },
+    { code: 'cert', label: '证书发放' },
+  ],
+  ct_notice_level: [
+    { code: 'normal', label: '普通' },
+    { code: 'urgent', label: '紧急（置顶强提醒）' },
+  ],
+  ct_notice_target: [
+    { code: 'all', label: '全体参赛人员' },
+    { code: 'team', label: '按参赛队伍' },
+    { code: 'member', label: '指定人员' },
+    { code: 'role', label: '按工作人员角色' },
+  ],
+  ct_proposer_level: [
+    { code: 'normal', label: '普通命题人' },
+    { code: 'senior', label: '资深命题人' },
+    { code: 'chief', label: '命题组长/主审' },
+  ],
+  ct_problem_source: [
+    { code: 'collect', label: '公开征集' },
+    { code: 'self', label: '自主命题' },
+    { code: 'qb', label: '题库抽取' },
+  ],
+  ct_problem_status: [
+    { code: 'draft', label: '草稿' },
+    { code: 'submitted', label: '待评审' },
+    { code: 'reviewing', label: '评审中' },
+    { code: 'approved', label: '已定稿' },
+    { code: 'sealed', label: '已封存（赛前保密）' },
+    { code: 'decrypted', label: '已解密' },
+    { code: 'published', label: '已公开（含题解）' },
+    { code: 'withdrawn', label: '已撤回' },
+  ],
+  ct_seal_status: [
+    { code: 'open', label: '未封存' },
+    { code: 'sealed', label: '封存中' },
+  ],
+  ct_review_verdict: [
+    { code: 'pass', label: '通过' },
+    { code: 'revise', label: '需修改' },
+    { code: 'reject', label: '驳回' },
+  ],
+  ct_role_type: [
+    { code: 'proposer', label: '命题人' },
+    { code: 'chief_reviewer', label: '主审' },
+    { code: 'judge', label: '裁判' },
+    { code: 'chief_judge', label: '裁判长' },
+    { code: 'invigilator', label: '监考' },
+    { code: 'checkin', label: '签到组' },
+    { code: 'tech', label: '技术支持' },
+    { code: 'volunteer', label: '志愿者' },
+    { code: 'announcer', label: '主持/播报' },
+    { code: 'photo', label: '摄影记录' },
+  ],
+  ct_role_status: [
+    { code: 'assigned', label: '待确认' },
+    { code: 'confirmed', label: '已确认' },
+    { code: 'absent', label: '缺岗' },
+    { code: 'done', label: '已完成' },
+  ],
+  ct_role_slot: [
+    { code: 'morning', label: '上午场' },
+    { code: 'afternoon', label: '下午场' },
+    { code: 'evening', label: '晚间场' },
+    { code: 'fullday', label: '全天' },
+  ],
+  ct_publicity_scope: [
+    { code: 'results', label: '仅成绩排名' },
+    { code: 'awards', label: '仅奖项名单' },
+    { code: 'both', label: '成绩与奖项' },
+  ],
+  ct_publicity_status: [
+    { code: 'open', label: '公示中' },
+    { code: 'closed', label: '已截止' },
+    { code: 'locked', label: '已定稿' },
+  ],
+  ct_objection_status: [
+    { code: 'pending', label: '待处理' },
+    { code: 'accepted', label: '异议成立' },
+    { code: 'rejected', label: '异议不成立' },
+  ],
+  ct_issue_type: [
+    { code: 'submit_lost', label: '提交丢失/未记录' },
+    { code: 'judge_error', label: '判题结果异常' },
+    { code: 'account', label: '账号/机位异常' },
+    { code: 'problem', label: '题面或数据问题' },
+    { code: 'other', label: '其他赛时异常' },
+  ],
+  ct_issue_status: [
+    { code: 'open', label: '待处理' },
+    { code: 'checking', label: '处理中' },
+    { code: 'resolved', label: '已处置' },
+    { code: 'rejected', label: '不成立' },
+  ],
+  ct_checkin_method: [
+    { code: 'code', label: '签到码' },
+    { code: 'manual', label: '人工补签' },
+  ],
+  ct_board_state: [
+    { code: 'idle', label: '未开始' },
+    { code: 'live', label: '实时榜' },
+    { code: 'frozen', label: '已封榜' },
+    { code: 'rolling', label: '滚榜中' },
+    { code: 'final', label: '最终榜' },
+  ],
+  ct_cert_status: [
+    { code: 'issued', label: '已签发' },
+    { code: 'revoked', label: '已撤销' },
+  ],
+  ct_similarity_verdict: [
+    { code: 'pending', label: '待核查' },
+    { code: 'accepted', label: '认定抄袭/雷同' },
+    { code: 'rejected', label: '排除误报' },
+  ],
+};
+
+function dictOptions(type) {
+  return (DICTS[type] || []).map((d) => ({ ...d }));
+}
+
+function dictLabel(type, code) {
+  const hit = (DICTS[type] || []).find((d) => d.code === code);
+  return hit ? hit.label : code;
+}
+
+function dictLabels(type) {
+  return Object.fromEntries((DICTS[type] || []).map((d) => [d.code, d.label]));
+}
+
+function validate(type, code) {
+  const list = DICTS[type];
+  if (!list) return true;
+  if (!list.some((d) => d.code === code)) {
+    throw Object.assign(new Error(`非法取值：${type}=${code}`), { code: 40002 });
+  }
+  return true;
+}
+
+module.exports = { DICTS, dictOptions, dictLabel, dictLabels, validate };

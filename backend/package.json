@@ -1,0 +1,22 @@
+{
+  "name": "icpc-system-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ICPC 竞赛训练与协会管理平台 - 后端 (Node.js + Express + node:sqlite)",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "migrate": "node -e \"require('./src/core/db').migrate();console.log('migrated')\"",
+    "seed": "node src/seed/seed.js",
+    "reset": "node -e \"require('fs').rmSync('./data/icpc.db',{force:true})\" && node src/seed/seed.js",
+    "smoke": "node test/smoke.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2"
+  }
+}

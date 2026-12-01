@@ -1,0 +1,157 @@
+/** 应用外壳：登录态、按权限渲染菜单、hash 路由 */
+import * as api from './api.js';
+import { h, clear } from './ui.js';
+import core from './views/core.js';
+import people from './views/people.js';
+import content from './views/content.js';
+import events from './views/events.js';
+import intel from './views/intel.js';
+import library from './views/library.js';
+import trngov from './views/trngov.js';
+import campgov from './views/campgov.js';
+import contestgov from './views/contestgov.js';
+
+const VIEWS = { ...core, ...people, ...content, ...events, ...intel, ...library, ...trngov, ...campgov, ...contestgov };
+
+const MENU = [
+  { group: '总览', items: [{ key: 'dashboard', label: '工作台' }] },
+  { group: '组织与人员', items: [
+    { key: 'members', label: '会员档案', any: ['member:read'] },
+    { key: 'applies', label: '招新流程', any: ['apply:read'] },
+    { key: 'changes', label: '异动与申诉', any: ['change:create', 'appeal:read', 'member:read'] },
+    { key: 'org', label: '组织架构', any: ['org:manage', 'org:appoint'] },
+    { key: 'certs', label: '电子会员证', any: ['member:read'] },
+  ] },
+  { group: '知识与内容', items: [
+    { key: 'knowledge', label: '知识点体系', any: ['qb:read'] },
+    { key: 'problems', label: '题库与审核', any: ['qb:read'] },
+    { key: 'wrongbook', label: '错题本', any: ['qb:read'] },
+    { key: 'favorites', label: '收藏与题单', any: ['qb:read'] },
+    { key: 'mockpapers', label: '模拟赛套题', any: ['qb:read'] },
+    { key: 'calibrate', label: '难度校准', any: ['qb:read'] },
+    { key: 'feedback', label: '题目纠错工单', any: ['qb:read'] },
+  ] },
+  { group: '训练与集训', items: [
+    { key: 'training', label: '训练计划与任务', any: ['trn:read'] },
+    { key: 'checkin', label: '打卡与成绩', any: ['trn:read'] },
+    { key: 'mytasks', label: '我的训练', any: ['trn:read'] },
+    { key: 'trngov', label: '训练治理台', any: ['trn:read'] },
+    { key: 'mygrowth', label: '我的训练成长', any: ['trn:read'] },
+    { key: 'campgov', label: '集训治理台', any: ['camp:read'] },
+    { key: 'mycamp', label: '我的集训', any: ['camp:read', 'camp:signup'] },
+    { key: 'camps', label: '寒暑假集训', any: ['camp:read'] },
+  ] },
+  { group: '赛事', items: [
+    { key: 'teams', label: '组队管理', any: ['team:read'] },
+    { key: 'contests', label: '竞赛与报名', any: ['ct:read'] },
+    { key: 'fees', label: '报销台账', any: ['ct:fee:read'] },
+    { key: 'contestgov', label: '赛事治理台', any: ['ct:read'] },
+  ] },
+  { group: '画像与考核', items: [
+    { key: 'profile', label: '能力画像与推荐', any: ['pf:read', 'trn:read'] },
+    { key: 'assessment', label: '考核与综测', any: ['asm:read'] },
+    { key: 'reports', label: '报表导出', any: ['rpt:read'] },
+  ] },
+  { group: '系统', items: [
+    { key: 'notifications', label: '消息中心' },
+    { key: 'audit', label: '操作日志', any: ['audit:read'] },
+    { key: 'users', label: '账号与角色', any: ['user:read'] },
+    { key: 'api', label: '接口地图' },
+  ] },
+];
+
+const el = { login: document.getElementById('login'), app: document.getElementById('app'), view: document.getElementById('view') };
+
+function showLogin(msg) {
+  api.store.token = '';
+  el.app.classList.add('hidden');
+  el.login.classList.remove('hidden');
+  if (msg) document.getElementById('login-msg').textContent = msg;
+  const f = document.getElementById('login-form');
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(f);
+    document.getElementById('login-msg').textContent = '';
+    try { await api.login(fd.get('username'), fd.get('password')); await boot(); } catch (err) { document.getElementById('login-msg').textContent = err.message; }
+  };
+}
+
+async function boot() {
+  if (!api.store.token) return showLogin();
+  try {
+    await api.loadMe();
+    await api.dicts();
+  } catch (e) { return showLogin(e.message); }
+  el.login.classList.add('hidden');
+  el.app.classList.remove('hidden');
+  renderNav();
+  renderMe();
+  window.onhashchange = route;
+  await route();
+  pollUnread();
+  setInterval(pollUnread, 60000);
+}
+
+function renderNav() {
+  const nav = clear(document.getElementById('nav'));
+  MENU.forEach((g) => {
+    const items = g.items.filter((it) => !it.any || it.any.some((p) => api.can(p)));
+    if (!items.length) return;
+    nav.appendChild(h('div', { class: 'nav-group', text: g.group }));
+    items.forEach((it) => nav.appendChild(h('a', { href: '#/' + it.key, dataset: { key: it.key }, text: it.label })));
+  });
+}
+
+function renderMe() {
+  const me = api.store.me;
+  clear(document.getElementById('me-card')).appendChild(h('div', {},
+    h('div', {}, h('b', { text: me.name || me.username }), ' ', h('span', { class: 'tag info', text: me.roleLabel })),
+    h('div', { style: 'margin-top:4px' }, '数据范围：' + ({ all: '全部', dept: '本部门', self: '仅本人' }[me.scope] || me.scope)),
+    me.memberNo ? h('div', { class: 'muted', text: '会员号 ' + (typeof me.memberNo === 'object' ? me.memberNo.code : me.memberNo) }) : null));
+  document.getElementById('btn-logout').onclick = () => showLogin('已退出登录');
+  document.getElementById('btn-api').onclick = () => { location.hash = '#/api'; };
+  document.getElementById('btn-bell').onclick = () => { location.hash = '#/notifications'; };
+  document.getElementById('global-search').onkeydown = (e) => {
+    if (e.key !== 'Enter') return;
+    const kw = e.target.value.trim();
+    if (kw) location.hash = '#/members?keyword=' + encodeURIComponent(kw);
+  };
+}
+
+async function pollUnread() {
+  try {
+    const d = await api.get('/notifications/my', { size: 1 });
+    const dot = document.getElementById('unread-dot');
+    dot.textContent = d.unread > 99 ? '99+' : d.unread;
+    dot.classList.toggle('hidden', !d.unread);
+  } catch { /* 静默 */ }
+}
+
+async function route() {
+  const raw = location.hash.replace(/^#\/?/, '') || 'dashboard';
+  const key = raw.split('?')[0];
+  const query = Object.fromEntries(new URLSearchParams(raw.split('?')[1] || ''));
+  const fn = VIEWS[key];
+  const label = (MENU.flatMap((g) => g.items).find((i) => i.key === key) || {}).label || key;
+  [...document.querySelectorAll('#nav a')].forEach((a) => a.classList.toggle('on', a.dataset.key === key));
+  clear(document.getElementById('crumb')).appendChild(h('span', {}, label, h('small', { text: api.store.me ? `当前身份：${api.store.me.name || api.store.me.username}` : '' })));
+  clear(el.view).appendChild(h('div', { class: 'bar' }, h('span', { class: 'spin' }), h('span', { class: 'muted', text: ' 正在加载 ' + label + ' …' })));
+  if (!fn) { clear(el.view).appendChild(h('div', { class: 'empty', text: '页面不存在：' + key })); return; }
+  try {
+    const node = await fn(query);
+    clear(el.view).appendChild(node || h('div', { class: 'muted', text: '（空页面）' }));
+  } catch (e) {
+    clear(el.view).appendChild(h('div', { class: 'card' }, h('div', { class: 'body' },
+      h('div', { class: 'login-msg', text: '加载失败：' + e.message }),
+      h('button', { class: 'btn', text: '重试', onclick: route }))));
+  }
+}
+
+window.addEventListener('unhandledrejection', (e) => {
+  const msg = e.reason && e.reason.message ? e.reason.message : String(e.reason);
+  const t = h('div', { class: 'toast err', text: msg });
+  document.getElementById('toast-root').appendChild(t);
+  setTimeout(() => t.remove(), 4000);
+});
+
+boot();

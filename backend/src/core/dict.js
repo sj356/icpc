@@ -938,6 +938,106 @@ const DICTS = {
     { code: 'published', label: '已发布' },
     { code: 'offline', label: '已下线' },
   ],
+  /* 主题讨论 10：性格与协作偏好（MBTI） */
+  mb_model_status: [
+    { code: 'draft', label: '草稿' },
+    { code: 'published', label: '已发布' },
+    { code: 'archived', label: '已归档' },
+  ],
+  mb_dimension: [
+    { code: 'EI', label: '外向 E / 内向 I' },
+    { code: 'SN', label: '实感 S / 直觉 N' },
+    { code: 'TF', label: '思考 T / 情感 F' },
+    { code: 'JP', label: '判断 J / 知觉 P' },
+  ],
+  mb_dim_polar: [
+    { code: 'E', label: '外向' }, { code: 'I', label: '内向' },
+    { code: 'S', label: '实感' }, { code: 'N', label: '直觉' },
+    { code: 'T', label: '思考' }, { code: 'F', label: '情感' },
+    { code: 'J', label: '判断' }, { code: 'P', label: '知觉' },
+  ],
+  mb_type: [
+    { code: 'INTJ', label: 'INTJ 建筑师' }, { code: 'INTP', label: 'INTP 逻辑学家' },
+    { code: 'ENTJ', label: 'ENTJ 指挥官' }, { code: 'ENTP', label: 'ENTP 辩论家' },
+    { code: 'INFJ', label: 'INFJ 提倡者' }, { code: 'INFP', label: 'INFP 调停者' },
+    { code: 'ENFJ', label: 'ENFJ 主人公' }, { code: 'ENFP', label: 'ENFP 竞选者' },
+    { code: 'ISTJ', label: 'ISTJ 物流师' }, { code: 'ISFJ', label: 'ISFJ 守卫者' },
+    { code: 'ESTJ', label: 'ESTJ 总经理' }, { code: 'ESFJ', label: 'ESFJ 执政官' },
+    { code: 'ISTP', label: 'ISTP 鉴赏家' }, { code: 'ISFP', label: 'ISFP 探险家' },
+    { code: 'ESTP', label: 'ESTP 企业家' }, { code: 'ESFP', label: 'ESFP 表演者' },
+  ],
+  mb_visibility: [
+    { code: 'self', label: '仅本人可见' },
+    { code: 'team', label: '队友可见类型' },
+    { code: 'coach', label: '教练可见类型' },
+    { code: 'all', label: '类型对全员可见' },
+  ],
+  mb_test_status: [
+    { code: 'draft', label: '作答中' },
+    { code: 'submitted', label: '已提交' },
+    { code: 'scored', label: '已出结果' },
+    { code: 'void', label: '已作废' },
+  ],
+  mb_test_source: [
+    { code: 'self', label: '本人自测' },
+    { code: 'coach', label: '教练组织' },
+    { code: 'import', label: '历史导入' },
+  ],
+  mb_result_source: [
+    { code: 'self', label: '本人自测' },
+    { code: 'coach', label: '教练组织' },
+    { code: 'import', label: '历史导入' },
+  ],
+  mb_pair_relation: [
+    { code: 'complement', label: '互补' },
+    { code: 'balanced', label: '均衡' },
+    { code: 'similar', label: '同频' },
+  ],
+  mb_feedback_tag: [
+    { code: 'communicate', label: '沟通顺畅' },
+    { code: 'rhythm', label: '节奏互补' },
+    { code: 'handoff', label: '交接清楚' },
+    { code: 'conflict', label: '偶有冲突' },
+    { code: 'silent', label: '沟通偏少' },
+    { code: 'support', label: '互相补位' },
+  ],
+  mb_notice_scope: [
+    { code: 'all', label: '全体在会成员' },
+    { code: 'team', label: '指定队伍' },
+    { code: 'member', label: '指定成员' },
+  ],
+  mb_notice_status: [
+    { code: 'pending', label: '待发送' },
+    { code: 'sent', label: '已发送' },
+    { code: 'closed', label: '已结束' },
+  ],
+  mb_profile_action: [
+    { code: 'rebuild', label: '按结果重建' },
+    { code: 'retest', label: '重测更新' },
+    { code: 'manual', label: '手动修订' },
+    { code: 'rebind', label: '重新绑定结果' },
+  ],
+  mb_member_view: [
+    { code: 'self', label: '本人' },
+    { code: 'captain', label: '队长' },
+    { code: 'coach', label: '教练' },
+    { code: 'admin', label: '管理员' },
+  ],
+  mb_consent_status: [
+    { code: 'agreed', label: '已同意' },
+    { code: 'skipped', label: '自愿跳过' },
+    { code: 'expired', label: '已过期' },
+  ],
+  mb_risk_level: [
+    { code: 'low', label: '低' },
+    { code: 'mid', label: '中' },
+    { code: 'high', label: '高' },
+  ],
+  mb_test_channel: [
+    { code: 'web', label: '网页端' },
+    { code: 'mobile', label: '移动端' },
+    { code: 'batch', label: '集中组织' },
+  ],
 };
 
 function dictOptions(type) {

@@ -1,7 +1,7 @@
 -- =============================================================================
 -- ICPC 协会管理系统 · MySQL 8.0 同构 DDL（由 SQLite 运行库自动镜像生成）
 -- 生成脚本：backend/test/mysql-ddl.js      源结构：data/icpc.db（迁移 001~008 全量应用后的运行库）
--- 表 141 张 / 索引 130 条 / 域 13 个
+-- 表 154 张 / 索引 149 条 / 域 13 个
 --
 -- 与运行库（node:sqlite）的对应关系与差异：
 --   1) 表名、列名、默认值、索引名完全一致；仅做类型收敛：
@@ -526,13 +526,13 @@ CREATE TABLE IF NOT EXISTS `camp_roster_change` (
   `dept_at` DATETIME,
   `approve_status` VARCHAR(64) DEFAULT 'pending',
   `reject_reason` TEXT,
+  `note` TEXT,
   `absence_count` INT,
   `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
   `created_at` DATETIME COMMENT '创建时间',
   `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
   `updated_at` DATETIME COMMENT '更新时间',
   `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
-  `note` TEXT,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='集训域｜营期 / 报名 / 课表 / 阶段测评 / 结营小结';
 
@@ -1243,6 +1243,258 @@ CREATE TABLE IF NOT EXISTS `ct_trip` (
   `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
+
+-- ┌────────────────────────────────────────────────────────────
+-- │ 其他　26 张表
+-- └────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS `mb_answer` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `test_id` BIGINT NOT NULL,
+  `question_id` BIGINT NOT NULL,
+  `choice` VARCHAR(255),
+  `score` INT NOT NULL DEFAULT 0,
+  `answered_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  UNIQUE KEY `uk_mb_answer_11` (`test_id`, `question_id`),
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='mb_answer';
+
+CREATE TABLE IF NOT EXISTS `mb_consent` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `model_id` BIGINT,
+  `agreed` INT NOT NULL DEFAULT 0,
+  `agreed_at` DATETIME,
+  `visibility` VARCHAR(255) NOT NULL DEFAULT 'self',
+  `allow_team_view` INT NOT NULL DEFAULT 0,
+  `skip_reason` TEXT,
+  `valid_until` VARCHAR(255),
+  `note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='mb_consent';
+
+CREATE TABLE IF NOT EXISTS `mb_feedback` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `team_id` BIGINT NOT NULL,
+  `from_member` INT NOT NULL,
+  `to_member` INT NOT NULL,
+  `score` INT NOT NULL DEFAULT 0,
+  `tags_json` VARCHAR(255) NOT NULL DEFAULT '[]',
+  `comment` VARCHAR(255),
+  `term_code` VARCHAR(64),
+  `status` VARCHAR(64) NOT NULL DEFAULT 'open',
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='mb_feedback';
+
+CREATE TABLE IF NOT EXISTS `mb_model` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) NOT NULL UNIQUE,
+  `name` VARCHAR(128) NOT NULL,
+  `version` VARCHAR(255) NOT NULL DEFAULT 'v1',
+  `source_note` TEXT,
+  `dimension_json` VARCHAR(255) NOT NULL DEFAULT '{}',
+  `question_count` INT NOT NULL DEFAULT 0,
+  `est_minutes` INT NOT NULL DEFAULT 15,
+  `status` VARCHAR(64) NOT NULL DEFAULT 'draft',
+  `note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='mb_model';
+
+CREATE TABLE IF NOT EXISTS `mb_notice` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `model_id` BIGINT,
+  `scope` VARCHAR(255) NOT NULL DEFAULT 'team',
+  `team_id` BIGINT,
+  `member_id` BIGINT,
+  `term_code` VARCHAR(64),
+  `title` VARCHAR(255) NOT NULL,
+  `content` TEXT,
+  `due_date` DATE,
+  `status` VARCHAR(64) NOT NULL DEFAULT 'pending',
+  `sent_at` DATETIME,
+  `done_count` INT NOT NULL DEFAULT 0,
+  `target_count` INT NOT NULL DEFAULT 0,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='mb_notice';
+
+CREATE TABLE IF NOT EXISTS `mb_pair` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `team_id` BIGINT NOT NULL,
+  `member_a` INT NOT NULL,
+  `member_b` INT NOT NULL,
+  `pair_score` DECIMAL(10,2) NOT NULL DEFAULT 0,
+  `relation` VARCHAR(255),
+  `advice` VARCHAR(255),
+  `term_code` VARCHAR(64),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  UNIQUE KEY `uk_mb_pair_13` (`team_id`, `member_a`, `member_b`, `term_code`),
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='mb_pair';
+
+CREATE TABLE IF NOT EXISTS `mb_profile` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL UNIQUE,
+  `current_result_id` BIGINT,
+  `type_code` VARCHAR(64),
+  `traits` VARCHAR(255),
+  `strengths` VARCHAR(255),
+  `weaknesses` VARCHAR(255),
+  `growth_tips` VARCHAR(255),
+  `tags_json` VARCHAR(255) NOT NULL DEFAULT '[]',
+  `version` INT NOT NULL DEFAULT 1,
+  `visibility` VARCHAR(255) NOT NULL DEFAULT 'self',
+  `updated_note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='mb_profile';
+
+CREATE TABLE IF NOT EXISTS `mb_profile_log` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `profile_id` BIGINT NOT NULL,
+  `member_id` BIGINT NOT NULL,
+  `version` INT NOT NULL,
+  `action` VARCHAR(64) NOT NULL DEFAULT 'rebuild',
+  `snapshot_json` VARCHAR(255) NOT NULL DEFAULT '{}',
+  `reason` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='mb_profile_log';
+
+CREATE TABLE IF NOT EXISTS `mb_question` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `model_id` BIGINT NOT NULL,
+  `seq` INT NOT NULL DEFAULT 0,
+  `dimension` VARCHAR(255) NOT NULL,
+  `stem` VARCHAR(255) NOT NULL,
+  `options_json` VARCHAR(255) NOT NULL DEFAULT '[]',
+  `reverse` INT NOT NULL DEFAULT 0,
+  `status` VARCHAR(64) NOT NULL DEFAULT 'active',
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='mb_question';
+
+CREATE TABLE IF NOT EXISTS `mb_result` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `test_id` BIGINT NOT NULL UNIQUE,
+  `member_id` BIGINT NOT NULL,
+  `model_id` BIGINT NOT NULL,
+  `type_code` VARCHAR(64) NOT NULL,
+  `dim_json` VARCHAR(255) NOT NULL DEFAULT '{}',
+  `strength_json` VARCHAR(255) NOT NULL DEFAULT '{}',
+  `confidence` DOUBLE NOT NULL DEFAULT 0,
+  `summary` TEXT,
+  `source` VARCHAR(64) NOT NULL DEFAULT 'self',
+  `is_current` TINYINT NOT NULL DEFAULT 1,
+  `valid_until` VARCHAR(255),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='mb_result';
+
+CREATE TABLE IF NOT EXISTS `mb_rule` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `term_code` VARCHAR(64) NOT NULL UNIQUE,
+  `cooldown_days` INT NOT NULL DEFAULT 180,
+  `default_visibility` VARCHAR(255) NOT NULL DEFAULT 'self',
+  `allow_skip` INT NOT NULL DEFAULT 1,
+  `weight_capacity` DOUBLE NOT NULL DEFAULT 0.8,
+  `weight_personality` DOUBLE NOT NULL DEFAULT 0.2,
+  `valid_months` INT NOT NULL DEFAULT 12,
+  `note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='mb_rule';
+
+CREATE TABLE IF NOT EXISTS `mb_teamp` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `team_id` BIGINT NOT NULL,
+  `term_code` VARCHAR(64),
+  `member_count` INT NOT NULL DEFAULT 0,
+  `typed_count` INT NOT NULL DEFAULT 0,
+  `dist_json` VARCHAR(255) NOT NULL DEFAULT '{}',
+  `complement_score` DECIMAL(10,2) NOT NULL DEFAULT 0,
+  `risk_json` VARCHAR(255) NOT NULL DEFAULT '[]',
+  `advice` VARCHAR(255),
+  `generated_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  UNIQUE KEY `uk_mb_teamp_15` (`team_id`, `term_code`),
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='mb_teamp';
+
+CREATE TABLE IF NOT EXISTS `mb_test` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `model_id` BIGINT NOT NULL,
+  `term_code` VARCHAR(64),
+  `status` VARCHAR(64) NOT NULL DEFAULT 'draft',
+  `source` VARCHAR(64) NOT NULL DEFAULT 'self',
+  `started_at` DATETIME,
+  `submitted_at` DATETIME,
+  `scored_at` DATETIME,
+  `duration_sec` INT NOT NULL DEFAULT 0,
+  `answered` INT NOT NULL DEFAULT 0,
+  `total` INT NOT NULL DEFAULT 0,
+  `batch` VARCHAR(255),
+  `void_reason` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='mb_test';
 
 -- ┌────────────────────────────────────────────────────────────
 -- │ 会员域（mem_*）：会员档案 / 招新流程 / 异动 / 申诉 / 电子会员证　7 张表
@@ -2842,7 +3094,7 @@ CREATE TABLE IF NOT EXISTS `trn_task_template` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
 
 -- ┌────────────────────────────────────────────────────────────
--- │ 其他　13 张表
+-- │ 其他　26 张表
 -- └────────────────────────────────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS `xc_archive` (
@@ -3124,7 +3376,7 @@ CREATE TABLE IF NOT EXISTS `xc_track` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='xc_track';
 
--- ── 索引（130 条，与 SQLite 同名同列）──
+-- ── 索引（149 条，与 SQLite 同名同列）──
 -- 表达式索引按 MySQL 8.0.13+ 函数键写法输出（表达式外层加括号）
 --
 CREATE INDEX `idx_alert_member` ON `trn_alert` (`member_id`, `status`);
@@ -3194,8 +3446,24 @@ CREATE INDEX `idx_teamarchive_st` ON `team_archive` (`status`);
 CREATE INDEX `idx_teamchange` ON `team_change` (`team_id`, `status`);
 CREATE INDEX `idx_teameval` ON `team_eval` (`term_code`, `status`);
 CREATE INDEX `idx_teamprofile_role` ON `team_profile` (`intent_role`);
+CREATE INDEX `idx_teamrank` ON `team_rank` (`team_id`);
 CREATE INDEX `idx_testcase_problem` ON `qb_testcase` (`problem_id`);
 CREATE INDEX `idx_wrongbook_member` ON `qb_wrong_book` (`member_id`, `is_mastered`);
+CREATE INDEX `ix_mb_answer_test` ON `mb_answer` (`test_id`);
+CREATE INDEX `ix_mb_consent_member` ON `mb_consent` (`member_id`, `model_id`);
+CREATE INDEX `ix_mb_feedback_team` ON `mb_feedback` (`team_id`, `from_member`);
+CREATE INDEX `ix_mb_feedback_to` ON `mb_feedback` (`to_member`, `status`);
+CREATE INDEX `ix_mb_notice_scope` ON `mb_notice` (`scope`, `team_id`, `status`);
+CREATE INDEX `ix_mb_pair_team` ON `mb_pair` (`team_id`, `term_code`);
+CREATE INDEX `ix_mb_profile_log_profile` ON `mb_profile_log` (`profile_id`, `version`);
+CREATE INDEX `ix_mb_profile_member` ON `mb_profile` (`member_id`);
+CREATE INDEX `ix_mb_profile_type` ON `mb_profile` (`type_code`);
+CREATE INDEX `ix_mb_question_model` ON `mb_question` (`model_id`, `seq`);
+CREATE INDEX `ix_mb_result_member` ON `mb_result` (`member_id`, `is_current`);
+CREATE INDEX `ix_mb_result_type` ON `mb_result` (`type_code`);
+CREATE INDEX `ix_mb_teamp_team` ON `mb_teamp` (`team_id`, `term_code`);
+CREATE INDEX `ix_mb_test_member` ON `mb_test` (`member_id`, `model_id`, `status`);
+CREATE INDEX `ix_mb_test_term` ON `mb_test` (`term_code`, `status`);
 CREATE INDEX `ix_xc_alloc_qual` ON `xc_site_alloc` (`qualify_id`);
 CREATE INDEX `ix_xc_alloc_site` ON `xc_site_alloc` (`site_id`, `status`);
 CREATE INDEX `ix_xc_archive_season` ON `xc_archive` (`season_id`, `award_level`);
@@ -3254,6 +3522,9 @@ CREATE UNIQUE INDEX `uq_teameval` ON `team_eval` (`member_id`, `term_code`, `ver
 CREATE UNIQUE INDEX `uq_teamevalmodel` ON `team_eval_model` (`name`, `term_code`);
 CREATE UNIQUE INDEX `uq_teamprofile` ON `team_profile` (`member_id`, `term_code`);
 CREATE UNIQUE INDEX `uq_teamqual` ON `team_qual` (`target_type`, `target_id`, `term_code`);
+CREATE UNIQUE INDEX `uq_teamqualitem` ON `team_qual_item` (`qual_id`, `team_id`);
+CREATE UNIQUE INDEX `uq_teamrank` ON `team_rank` (`batch_id`, `team_id`);
+CREATE UNIQUE INDEX `uq_teamrankbatch` ON `team_rank_batch` (`term_code`, `batch_no`);
 CREATE UNIQUE INDEX `uq_teamrule` ON `camp_team_rule` (`camp_id`, `version`);
 CREATE UNIQUE INDEX `ux_xc_alloc` ON `xc_site_alloc` (`site_id`, `qualify_id`);
 CREATE UNIQUE INDEX `ux_xc_net_score` ON `xc_net_score` (`net_id`, `net_team_id`);

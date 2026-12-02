@@ -2402,6 +2402,159 @@ function main() {
     { info_type: 'calendar', title: '第二场网络预选赛（牛客）', content: '比赛时间见赛程，账号赛前一天发放。' },
   ].forEach((i) => db.insert('xc_info', { season_id: xcSeasonId, publish_at: d(-10), status: 'published', ...i }, null));
 
+  /* ------------------------------------------------------------------ 22.31 v1.9 主题讨论 10：性格与协作偏好（MBTI） */
+  /* 模型与题库：一套 16 题演示量表，四维各 4 题；正式版可按同一结构扩到 60+ 题（3/15/33 楼） */
+  const mbModelId = db.insert('mb_model', {
+    code: 'MBTI-DEMO', name: 'MBTI 简化量表（演示 16 题）', version: 'v1',
+    source_note: '参照公开 MBTI 四维框架自编简化题，仅用于组队参考，不作为心理诊断（23 楼）',
+    dimension_json: JSON.stringify({ EI: ['外向', '内向'], SN: ['实感', '直觉'], TF: ['思考', '情感'], JP: ['判断', '知觉'] }),
+    question_count: 16, est_minutes: 8, status: 'published',
+    note: '演示数据；正式量表需标注来源与适用人群',
+  }, null);
+  const mbStems = [
+    ['EI', '在陌生的竞赛讨论中，你更愿意先主动结识队友'],
+    ['EI', '连续几天独自刷题后，你会明显想找人聊聊'],
+    ['EI', '比赛现场你更习惯把思路说出来再动手'],
+    ['EI', '等待评测结果时，你更愿意和队友一起等'],
+    ['SN', '读题时你先关注样例与数据范围等具体信息'],
+    ['SN', '你更相信做过题型的经验而不是临场联想'],
+    ['SN', '复盘时你习惯逐行核对代码细节'],
+    ['SN', '你更愿意按既定模板推进而不是边做边改'],
+    ['TF', '队友提出明显更慢的做法时，你会直接指出问题'],
+    ['TF', '分工争议时你优先看方案是否公平一致'],
+    ['TF', '你更容易被数据与复杂度说服，而不是情绪'],
+    ['TF', '复盘时你倾向先讲事实再讲感受'],
+    ['JP', '赛前你会把时间切块并写清每段目标'],
+    ['JP', '你更喜欢提前定好谁写哪题再开始'],
+    ['JP', '训练计划被打乱时你会明显不适应'],
+    ['JP', '你习惯在截止前留出固定缓冲'],
+  ];
+  const mbQIds = mbStems.map((s, i) => db.insert('mb_question', {
+    model_id: mbModelId, seq: i + 1, dimension: s[0], stem: s[1],
+    options_json: JSON.stringify([
+      { key: 'A', label: '更符合', score: 1 },
+      { key: 'B', label: '更不符合', score: 0 },
+    ]),
+    reverse: 0, status: 'active',
+  }, null));
+
+  /* 22.31.1 知情同意：5 名同学已签署，1 人选择自愿跳过（11 楼） */
+  const mbSample = members.filter((m) => m.member_status === 'active').slice(1, 7);
+  mbSample.forEach((m, i) => {
+    db.insert('mb_consent', {
+      member_id: m.id, model_id: mbModelId, agreed: i < 5 ? 1 : 0, agreed_at: i < 5 ? d(-20) : null,
+      visibility: i % 2 === 0 ? 'self' : 'coach', allow_team_view: i % 2 === 0 ? 0 : 1,
+      skip_reason: i < 5 ? null : '本期时间冲突，自愿跳过', valid_until: d(345),
+      note: i < 5 ? '已知晓结果仅作组队参考' : null,
+    }, null);
+  });
+
+  /* 22.31.2 三次已完成测评（INTJ / ENFP / ISTJ）+ 一次作答中（13/15/33 楼） */
+  const mbTypes = [
+    { code: 'INTJ', dim: { E: 1, I: 3, S: 1, N: 3, T: 4, F: 0, J: 3, P: 1 }, conf: 1 },
+    { code: 'ENFP', dim: { E: 4, I: 0, S: 1, N: 3, T: 1, F: 3, J: 1, P: 3 }, conf: 1 },
+    { code: 'ISTJ', dim: { E: 0, I: 4, S: 4, N: 0, T: 3, F: 1, J: 4, P: 0 }, conf: 0.94 },
+  ];
+  const mbTestIds = mbTypes.map((t, i) => {
+    const m = mbSample[i];
+    const tid = db.insert('mb_test', {
+      member_id: m.id, model_id: mbModelId, term_code: TERM, status: 'scored', source: 'self',
+      started_at: d(-18 + i), submitted_at: d(-18 + i), scored_at: d(-18 + i),
+      duration_sec: 480 + i * 60, answered: 16, total: 16,
+    }, null);
+    return tid;
+  });
+  const mbResultIds = mbTypes.map((t, i) => db.insert('mb_result', {
+    test_id: mbTestIds[i], member_id: mbSample[i].id, model_id: mbModelId, type_code: t.code,
+    dim_json: JSON.stringify(t.dim), strength_json: JSON.stringify({ EI: 0.5, SN: 0.5, TF: 1, JP: 0.5 }),
+    confidence: t.conf, summary: `${t.code}：演示解读，仅作组队与协作参考，不作为能力评价依据。`,
+    source: 'self', is_current: 1, valid_until: d(345),
+  }, null));
+  const mbTraits = {
+    INTJ: ['战略思维', '独立自主', '长期规划', '对低效不耐烦'],
+    ENFP: ['热情外放', '联想丰富', '破冰能力强', '执行延续性弱'],
+    ISTJ: ['稳健可靠', '流程严谨', '细节扎实', '变化适应偏慢'],
+  };
+  mbResultIds.forEach((rid, i) => {
+    const t = mbTypes[i];
+    const tr = mbTraits[t.code];
+    const pid = db.insert('mb_profile', {
+      member_id: mbSample[i].id, current_result_id: rid, type_code: t.code,
+      traits: tr.slice(0, 3).join('、'), strengths: tr.slice(0, 3).join('、'), weaknesses: tr[3],
+      growth_tips: `围绕 ${t.code} 的偏好安排分工：优先承担${tr[0]}相关任务，协作前先约定沟通节奏。`,
+      tags_json: JSON.stringify(tr), version: 1, visibility: i % 2 === 0 ? 'self' : 'coach',
+      updated_note: '由测评结果自动更新',
+    }, null);
+    db.insert('mb_profile_log', {
+      profile_id: pid, member_id: mbSample[i].id, version: 1, action: 'rebuild',
+      snapshot_json: JSON.stringify({ type_code: t.code, traits: tr.join('、'), version: 1 }),
+      reason: `测评 #${mbTestIds[i]}`, created_by: 'system',
+    }, null);
+  });
+  /* 作答中：1 人已答 6 题，用于演示「暂存续答」 */
+  const mbDraftId = db.insert('mb_test', {
+    member_id: mbSample[3].id, model_id: mbModelId, term_code: TERM, status: 'draft', source: 'coach',
+    started_at: d(-2), answered: 6, total: 16, batch: '2026 秋季集训前测评',
+  }, null);
+  mbQIds.slice(0, 6).forEach((qid, i) => db.insert('mb_answer', {
+    test_id: mbDraftId, question_id: qid, choice: i % 2 ? 'A' : 'B', score: i % 2 ? 1 : 0, answered_at: d(-2),
+  }, null));
+
+  /* 22.31.3 队伍画像与两两互补：第一支队伍 3 人已测（26/27/34 楼） */
+  const mbTeam = db.get('SELECT * FROM team_team WHERE is_deleted=0 ORDER BY id LIMIT 1');
+  if (mbTeam) {
+    db.insert('mb_teamp', {
+      team_id: mbTeam.id, term_code: TERM, member_count: 3, typed_count: 3,
+      dist_json: JSON.stringify({
+        types: { INTJ: 1, ENFP: 1, ISTJ: 1 },
+        polar: { EI: { E: 1, I: 2 }, SN: { S: 2, N: 1 }, TF: { T: 2, F: 1 }, JP: { J: 2, P: 1 } },
+      }),
+      complement_score: 75,
+      risk_json: JSON.stringify(['全队 67% 偏判断 J，临场调整时需刻意留出试错空间']),
+      advice: '性格分布较均衡：按能力与角色分工组队，性格仅作沟通方式参考。',
+      generated_at: d(-5),
+    }, null);
+    const mbPairs = [
+      { a: 0, b: 1, score: 100, rel: 'complement', advice: '偏好差异大，适合分工互补；提前约定沟通与复盘节奏。' },
+      { a: 0, b: 2, score: 50, rel: 'balanced', advice: '两维相同两维不同，协作基础稳，分歧维度明确决策方式。' },
+      { a: 1, b: 2, score: 75, rel: 'complement', advice: '节奏与信息偏好互补，注意把点子落到可执行清单。' },
+    ];
+    mbPairs.forEach((p) => db.insert('mb_pair', {
+      team_id: mbTeam.id, member_a: mbSample[p.a].id, member_b: mbSample[p.b].id,
+      pair_score: p.score, relation: p.rel, advice: p.advice, term_code: TERM,
+      created_at: d(-5), updated_at: d(-5),
+    }, null));
+    /* 22.31.4 协作反馈：组队后互评，用于验证互补建议（23/38 楼） */
+    [
+      { from: 0, to: 1, score: 4, tags: ['communicate', 'rhythm'], comment: '讨论节奏快，能补上我没想到的方向' },
+      { from: 1, to: 0, score: 5, tags: ['support', 'handoff'], comment: '收尾和检查很稳，交接清楚' },
+      { from: 0, to: 2, score: 4, tags: ['handoff'], comment: '流程清楚，按清单推进很省心' },
+      { from: 2, to: 1, score: 3, tags: ['silent', 'conflict'], comment: '点子多，但需要更早确认分工' },
+    ].forEach((f) => db.insert('mb_feedback', {
+      team_id: mbTeam.id, from_member: mbSample[f.from].id, to_member: mbSample[f.to].id,
+      score: f.score, tags_json: JSON.stringify(f.tags), comment: f.comment, term_code: TERM, status: 'open',
+    }, null));
+  }
+
+  /* 22.31.5 测评通知与规则（2/5/11 楼） */
+  db.insert('mb_notice', {
+    model_id: mbModelId, scope: 'all', term_code: TERM,
+    title: '2026 秋季学期性格测评（自愿参加）',
+    content: '测评约 8 分钟，结果仅作组队与协作参考，可随时跳过；详情仅本人可见。',
+    due_date: d(14), status: 'sent', sent_at: d(-16), target_count: 30, done_count: 3,
+  }, null);
+  db.insert('mb_notice', {
+    model_id: mbModelId, scope: 'team', team_id: mbTeam ? mbTeam.id : null, term_code: TERM,
+    title: '集训前请完成性格测评',
+    content: '便于教练给出协作建议，不影响参赛资格。',
+    due_date: d(7), status: 'pending', target_count: mbTeam ? 3 : 0,
+  }, null);
+  db.insert('mb_rule', {
+    term_code: TERM, cooldown_days: 180, default_visibility: 'self', allow_skip: 1,
+    weight_capacity: 0.8, weight_personality: 0.2, valid_months: 12,
+    note: '性格只作参考：能力权重 0.8、性格权重 0.2，允许自愿跳过（11/23 楼）',
+  }, null);
+
   console.log('[seed] 完成，数据量统计：');
   ['mem_member', 'mem_apply', 'mem_cert', 'qb_knowledge', 'qb_problem', 'trn_task', 'trn_assignment', 'trn_checkin', 'trn_score',
     'camp_camp', 'camp_schedule', 'team_team', 'ct_contest', 'ct_result', 'ct_fee_record', 'asm_record',
@@ -2416,7 +2569,9 @@ function main() {
     'team_eval_model', 'team_eval', 'team_profile', 'team_apply', 'team_apply_confirm', 'team_change', 'team_archive',
     'team_rank_batch', 'team_rank', 'team_qual', 'team_qual_item',
     'xc_season', 'xc_net', 'xc_net_team', 'xc_net_score', 'xc_qualify', 'xc_site', 'xc_site_alloc',
-    'xc_prep', 'xc_track', 'xc_review', 'xc_archive', 'xc_info', 'xc_member_log'].forEach((t) =>
+    'xc_prep', 'xc_track', 'xc_review', 'xc_archive', 'xc_info', 'xc_member_log',
+    'mb_model', 'mb_question', 'mb_consent', 'mb_test', 'mb_answer', 'mb_result', 'mb_profile',
+    'mb_profile_log', 'mb_teamp', 'mb_pair', 'mb_feedback', 'mb_notice', 'mb_rule'].forEach((t) =>
     console.log(`   ${t.padEnd(20)} ${db.value(`SELECT COUNT(*) AS c FROM ${t}`)}`));
   console.log('\n[seed] 演示账号：admin/admin123, president/123456, coach/123456, director/123456, member/123456, observer/123456');
   console.log('[seed] 启动服务：npm start  →  http://localhost:5178');

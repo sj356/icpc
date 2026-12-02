@@ -14,8 +14,9 @@ import nxcgov from './views/nxcgov.js';
 import summergov from './views/summergov.js';
 import teamgov from './views/teamgov.js';
 import xcpcgov from './views/xcpcgov.js';
+import mbtigov from './views/mbtigov.js';
 
-const VIEWS = { ...core, ...people, ...content, ...events, ...intel, ...library, ...trngov, ...campgov, ...contestgov, ...nxcgov, ...summergov, ...teamgov, ...xcpcgov };
+const VIEWS = { ...core, ...people, ...content, ...events, ...intel, ...library, ...trngov, ...campgov, ...contestgov, ...nxcgov, ...summergov, ...teamgov, ...xcpcgov, ...mbtigov };
 
 const MENU = [
   { group: '总览', items: [{ key: 'dashboard', label: '工作台' }] },
@@ -56,6 +57,7 @@ const MENU = [
     { key: 'nxcgov', label: '非 XCPC 报名治理', any: ['ct:read'] },
   ] },
   { group: '画像与考核', items: [
+    { key: 'mbtigov', label: '性格与协作偏好', any: ['mb:read'] },
     { key: 'profile', label: '能力画像与推荐', any: ['pf:read', 'trn:read'] },
     { key: 'assessment', label: '考核与综测', any: ['asm:read'] },
     { key: 'reports', label: '报表导出', any: ['rpt:read'] },

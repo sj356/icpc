@@ -2798,6 +2798,108 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       const xRoutes = await req('GET', '/meta/routes', undefined, admin);
       const xcRt = xRoutes.data.filter((x) => /^\/api\/xcpcgov\//.test(x.path));
       check('xcpcgov 路由已挂载（≥40 条）', xcRt.length >= 40, xcRt.length);
+
+      /* ================================================================= 55 MBTI 量表 + 知情同意 + 在线测评 + 判型 */
+      console.log('\n[55] 量表题库 + 知情同意 + 在线测评 + 判型重建（44 条回复收敛，迁移 011 mb_ 域）');
+      const mbOver = await req('GET', '/mbtigov/overview', undefined, coachT);
+      check('MBTI 概览返回统计口径', mbOver.code === 0 && !!mbOver.data.stats, mbOver.data && mbOver.data.counts);
+      const mbBound = await req('GET', '/mbtigov/boundary', undefined, coachT);
+      check('边界视图声明性格只作组队参考', mbBound.code === 0 && JSON.stringify(mbBound.data).includes('补充输入'), mbBound.data);
+      const mbDefer = await req('GET', '/mbtigov/defer', undefined, coachT);
+      check('暂缓 8 项（AI 自动匹配/强制测评等）', mbDefer.code === 0 && mbDefer.data.length === 8, mbDefer.data && mbDefer.data.length);
+      const mbModels = await req('GET', '/mbtigov/models', undefined, coachT);
+      const mbModel = (mbModels.data.list || []).find((m) => m.status === 'published');
+      check('演示量表已发布并标注来源', !!mbModel && /简化/.test(mbModel.name || ''), mbModel && mbModel.name);
+      const mbQs = await req('GET', '/mbtigov/models/' + mbModel.id + '/questions', undefined, coachT);
+      check('题库 16 题覆盖四维八极', mbQs.code === 0 && mbQs.data.length >= 16 && ['E', 'I', 'S', 'N', 'T', 'F', 'J', 'P'].every((d) => mbQs.data.some((q) => q.dimension.includes(d))), mbQs.data && mbQs.data.length);
+      const mbDic = await req('GET', '/dicts', undefined, admin);
+      check('mb_type 字典含 16 型', (mbDic.data.mb_type || []).length === 16, (mbDic.data.mb_type || []).length);
+      check('字典总数达 160 组（143→160）', Object.keys(mbDic.data).length >= 160, Object.keys(mbDic.data).length);
+      const mbHz = await req('GET', '/health', undefined, admin);
+      check('迁移 011 后表数量达 154（141→154）', Number(mbHz.data.tables) >= 154, mbHz.data.tables);
+
+      const mbMe = await req('GET', '/auth/me', undefined, memberT);
+      const selfId = mbMe.data.memberId;
+      check('会员账号绑定会员档案', !!selfId, selfId);
+      const mbNoMember = await req('POST', '/mbtigov/tests', { model_id: mbModel.id }, admin);
+      check('未绑定会员不能建测评（40398）', mbNoMember.__status === 400 && mbNoMember.code === 40398, mbNoMember.msg);
+      const mbCons = await req('POST', '/mbtigov/consents', { member_id: selfId, model_id: mbModel.id, agreed: 1, visibility: 'self', allow_team_view: 0 }, memberT);
+      check('本人签署知情同意（可自愿可跳过）', mbCons.code === 0 && mbCons.data.id > 0);
+      const mbTest = await req('POST', '/mbtigov/tests', { member_id: selfId, model_id: mbModel.id }, coachT);
+      check('教练在集训窗口代建测评（绕过冷却）', mbTest.code === 0 && mbTest.data.total >= 16, mbTest.msg);
+      const mbTid = mbTest.data.id;
+      check('未作答不能提交（40412）', (await req('POST', '/mbtigov/tests/' + mbTid + '/submit', {}, coachT)).code === 40412);
+      const mbDet = await req('GET', '/mbtigov/tests/' + mbTid, undefined, memberT);
+      const mbAnswers = mbDet.data.questions.map((q) => ({ question_id: q.id, choice: (q.options[0] || {}).key }));
+      const mbSaved = await req('PATCH', '/mbtigov/tests/' + mbTid, { answers: mbAnswers }, memberT);
+      check('逐题暂存进度（16/16）', mbSaved.code === 0 && mbSaved.data.answered >= 16, mbSaved.data);
+      const mbSubmit = await req('POST', '/mbtigov/tests/' + mbTid + '/submit', {}, memberT);
+      check('提交后自动判型（四字母）', mbSubmit.code === 0 && /^[EI][SN][TF][JP]$/.test(mbSubmit.data.type), mbSubmit.data && mbSubmit.data.type);
+      check('重复提交被拒（40411）', (await req('POST', '/mbtigov/tests/' + mbTid + '/submit', {}, memberT)).code === 40411);
+      const mbSelfRes = await req('GET', '/mbtigov/results', undefined, memberT);
+      check('本人结果按数据范围只看自己', mbSelfRes.code === 0 && mbSelfRes.data.list.every((r) => r.member_id === selfId), mbSelfRes.data && mbSelfRes.data.list.length);
+      const mbResDet = await req('GET', '/mbtigov/results/' + mbSubmit.data.result_id, undefined, memberT);
+      check('结果详情含四维得分 + 标准化解读 + 历史', mbResDet.code === 0 && !!mbResDet.data.dim && !!mbResDet.data.summary && Array.isArray(mbResDet.data.history), mbResDet.data && mbResDet.data.type_code);
+      const mbRep = await req('GET', '/mbtigov/results/' + mbSubmit.data.result_id + '/report', undefined, memberT);
+      check('报告导出为可打印 HTML', mbRep.__status === 200 && /<html/i.test(mbRep.raw || ''), mbRep.__status);
+
+      /* ================================================================= 56 档案版本 + 隐私可见性 + 团队画像/配对 + 反馈/通知/统计 */
+      console.log('\n[56] 档案版本 + 隐私可见性 + 团队画像/两两配对 + 协作反馈 + 通知统计（2/11/23/26/38 楼）');
+      const mbProfiles = await req('GET', '/mbtigov/profiles', undefined, coachT);
+      const mbProf = (mbProfiles.data.list || []).find((p) => p.member_id === selfId);
+      check('提交后自动生成个人档案（含标签）', !!mbProf && Array.isArray(mbProf.tags), mbProf && mbProf.version);
+      check('档案详情本人可见完整字段', (await req('GET', '/mbtigov/profiles/' + mbProf.id, undefined, memberT)).code === 0);
+      const mbHist = await req('GET', '/mbtigov/profiles/' + mbProf.id + '/history', undefined, memberT);
+      check('档案留痕含版本快照', mbHist.code === 0 && mbHist.data.length >= 1 && !!mbHist.data[0].snapshot, mbHist.data && mbHist.data.length);
+      const mbObs = await login('observer', '123456');
+      check('他人看档案详情被脱敏（403 仅类型结论）', (await req('GET', '/mbtigov/profiles/' + mbProf.id, undefined, mbObs)).__status === 403);
+      const mbEdit = await req('PATCH', '/mbtigov/profiles/' + mbProf.id, { growth_tips: '多练表达', tags: ['沉稳', '复盘型'], visibility: 'self', reason: '本人修订' }, memberT);
+      check('档案修订后版本号递增并留痕', mbEdit.code === 0 && mbEdit.data.version >= 2, mbEdit.data);
+      check('教练可重建档案（mb:assess）', (await req('POST', '/mbtigov/profiles/' + mbProf.id + '/rebuild', {}, coachT)).code === 0);
+      check('观察员不能重建档案（403）', (await req('POST', '/mbtigov/profiles/' + mbProf.id + '/rebuild', {}, mbObs)).__status === 403);
+
+      const mbTeams = await req('GET', '/mbtigov/teams', undefined, coachT);
+      const mbTeam = (mbTeams.data || []).find((t) => t.typed_count > 0) || (mbTeams.data || [])[0];
+      check('团队列表带完成测评人数与互补度', !!mbTeam && mbTeam.typed_count !== undefined, mbTeam && mbTeam.typed_count);
+      check('团队详情返回成员类型分布', (await req('GET', '/mbtigov/teams/' + mbTeam.id, undefined, coachT)).code === 0);
+      check('生成团队性格画像（雷达图数据）', (await req('POST', '/mbtigov/teams/' + mbTeam.id + '/portrait', {}, coachT)).code === 0);
+      const mbPairs = await req('POST', '/mbtigov/teams/' + mbTeam.id + '/pairs', {}, coachT);
+      check('两两互补配对（不足 2 人则拒绝）', mbPairs.code === 0 || /不足 2 人/.test(mbPairs.msg || ''), mbPairs.msg);
+      check('协作建议读取（含破冰参考）', (await req('GET', '/mbtigov/teams/' + mbTeam.id + '/advice', undefined, coachT)).code === 0);
+
+      const mbTeamDet = await req('GET', '/mbtigov/teams/' + mbTeam.id, undefined, coachT);
+      const mbTo = (mbTeamDet.data.members || []).find((x) => x.member_id !== selfId)?.member_id;
+      const mbFb = await req('POST', '/mbtigov/feedbacks', { team_id: mbTeam.id, to_member: mbTo, score: 5, tags: ['沟通顺畅'], comment: '赛后互评' }, memberT);
+      check('赛后互评创建（验证互补建议）', mbFb.code === 0 && mbFb.data.id > 0, mbFb.msg);
+      check('互评回复/确认', (await req('PATCH', '/mbtigov/feedbacks/' + mbFb.data.id, { status: 'acked' }, coachT)).code === 0);
+      const mbFbSum = await req('GET', '/mbtigov/feedbacks/summary?team_id=' + mbTeam.id, undefined, coachT);
+      check('互评汇总用于调整权重', mbFbSum.code === 0, mbFbSum.data);
+      const mbNotice = await req('POST', '/mbtigov/notices', { title: '冒烟测评催办', scope: 'all', due_at: '2026-12-20' }, coachT);
+      check('创建测评通知（批量催办）', mbNotice.code === 0 && mbNotice.data.id > 0, mbNotice.msg);
+      check('发送通知', (await req('POST', '/mbtigov/notices/' + mbNotice.data.id + '/send', {}, coachT)).code === 0);
+      check('关闭通知', (await req('POST', '/mbtigov/notices/' + mbNotice.data.id + '/close', {}, coachT)).code === 0);
+      check('会员不能发通知（403，mb:notify）', (await req('POST', '/mbtigov/notices', { title: 'x', scope: 'all' }, memberT)).__status === 403);
+
+      const mbRule = await req('GET', '/mbtigov/rules', undefined, coachT);
+      check('规则返回能力/性格权重与冷却天数', mbRule.code === 0 && mbRule.data.cooldown_days >= 1, mbRule.data && mbRule.data.cooldown_days);
+      const mbRuleBad = await req('PUT', '/mbtigov/rules', { weight_capacity: 0.5, weight_personality: 0.5 }, coachT);
+      check('性格权重不得压过能力（40432）', mbRuleBad.code === 40432, mbRuleBad.msg);
+      check('规则调整成功并留痕', (await req('PUT', '/mbtigov/rules', { weight_capacity: 0.7, weight_personality: 0.3, cooldown_days: 120 }, coachT)).code === 0);
+      check('规则修改需 mb:admin（会员 403）', (await req('PUT', '/mbtigov/rules', { cooldown_days: 30 }, memberT)).__status === 403);
+
+      const mbStat = await req('GET', '/mbtigov/stats/overview', undefined, coachT);
+      check('统计概览：覆盖率/完成率/待测人数', mbStat.code === 0 && mbStat.data.members >= 1 && mbStat.data.tests >= 1, mbStat.data && mbStat.data.members);
+      check('类型分布统计', (await req('GET', '/mbtigov/stats/distribution', undefined, coachT)).code === 0);
+      const mbComp = await req('GET', '/mbtigov/stats/completion', undefined, coachT);
+      check('完成率明细（未测名单可催办）', mbComp.code === 0 && Array.isArray(mbComp.data.list) && mbComp.data.list.length >= 1, mbComp.data && mbComp.data.rate);
+      const mbCsv1 = await req('GET', '/mbtigov/results/export.csv', undefined, coachT);
+      check('测评结果 CSV 导出', mbCsv1.__status === 200 && /,/.test(mbCsv1.raw || ''), mbCsv1.__status);
+      const mbCsv2 = await req('GET', '/mbtigov/stats/export.csv', undefined, coachT);
+      check('完成率 CSV 导出', mbCsv2.__status === 200 && /,/.test(mbCsv2.raw || ''), mbCsv2.__status);
+      check('会员无导出权限（403，mb:export）', (await req('GET', '/mbtigov/results/export.csv', undefined, memberT)).__status === 403);
+      const mbRoutes = await req('GET', '/meta/routes', undefined, admin);
+      const mbRt = mbRoutes.data.filter((x) => /^\/api\/mbtigov\//.test(x.path));
+      check('mbtigov 路由已挂载（≥50 条）', mbRt.length >= 50, mbRt.length);
     }
   } catch (e) {
     fail += 1; failures.push('EXCEPTION: ' + e.message + '\n' + (e.stack || '').split('\n')[1]);

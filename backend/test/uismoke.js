@@ -256,6 +256,31 @@ async function runRole(role) {
   check(`${role} XCPC 档案入口随权限显隐（xc:archive）`, xHas('归档记录') === api.can('xc:archive'), `归档记录=${xHas('归档记录')} can=${api.can('xc:archive')}`);
   check(`${role} XCPC 信息发布入口随权限显隐（xc:publish）`, xHas('发布信息') === api.can('xc:publish'), `发布信息=${xHas('发布信息')} can=${api.can('xc:publish')}`);
 
+
+  /* ---------------------------------------------------------------- 主题 10：性格与协作偏好 #/mbtigov */
+  const mviews = await import(`file:///${FJ}/views/mbtigov.js`);
+  check(`${role} 视图模块已导出 mbtigov`, typeof mviews.default.mbtigov === 'function');
+  const mroot = await mviews.default.mbtigov({});
+  await new Promise((r) => setTimeout(r, 700));
+  const mTabs = (mroot.querySelector('.tabs') || { children: [] }).children.filter((c) => c.tagName === 'BUTTON');
+  check(`${role} 性格与协作偏好 7 个 Tab`, mTabs.length === 7, mTabs.map((x) => x.textContent).join('|'));
+  const mPresent = new Set();
+  for (const b of mTabs) {
+    errs.length = 0;
+    b.fire('click');
+    await new Promise((r) => setTimeout(r, 700));
+    const txt = allText(mroot);
+    buttonsOf(mroot).forEach((x) => mPresent.add(x.textContent));
+    const bad = /加载失败：/.exec(txt);
+    if (process.env.UIVERBOSE) console.log(`  · [mbtigov] ${b.textContent} 按钮[${buttonsOf(mroot).length}]：` + buttonsOf(mroot).slice(0, 10).map((x) => x.textContent).join(' | '));
+    check(`${role} 性格 Tab「${b.textContent}」渲染无接口/字段错误`, !bad && !errs.length, bad ? bad[0] + txt.slice(txt.indexOf(bad[0]), txt.indexOf(bad[0]) + 120) : errs[0]);
+  }
+  const mHas = (kw) => [...mPresent].some((t) => t.includes(kw));
+  check(`${role} 量表维护入口随权限显隐（mb:write）`, mHas('新建量表') === api.can('mb:write'), `新建量表=${mHas('新建量表')} can=${api.can('mb:write')}`);
+  check(`${role} 结果导出入口随权限显隐（mb:export）`, mHas('导出 CSV') === api.can('mb:export'), `导出 CSV=${mHas('导出 CSV')} can=${api.can('mb:export')}`);
+  check(`${role} 测评通知入口随权限显隐（mb:notify）`, mHas('新建通知') === api.can('mb:notify'), `新建通知=${mHas('新建通知')} can=${api.can('mb:notify')}`);
+  check(`${role} 规则调整入口随权限显隐（mb:admin）`, mHas('调整规则') === api.can('mb:admin'), `调整规则=${mHas('调整规则')} can=${api.can('mb:admin')}`);
+
   check(`${role} 全程无未捕获异常`, errs.length === 0, errs[0]);
   process.off('unhandledRejection', onErr);
   globalThis.fetch = orig;

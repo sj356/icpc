@@ -12,8 +12,9 @@ import campgov from './views/campgov.js';
 import contestgov from './views/contestgov.js';
 import nxcgov from './views/nxcgov.js';
 import summergov from './views/summergov.js';
+import teamgov from './views/teamgov.js';
 
-const VIEWS = { ...core, ...people, ...content, ...events, ...intel, ...library, ...trngov, ...campgov, ...contestgov, ...nxcgov, ...summergov };
+const VIEWS = { ...core, ...people, ...content, ...events, ...intel, ...library, ...trngov, ...campgov, ...contestgov, ...nxcgov, ...summergov, ...teamgov };
 
 const MENU = [
   { group: '总览', items: [{ key: 'dashboard', label: '工作台' }] },
@@ -46,6 +47,7 @@ const MENU = [
   ] },
   { group: '赛事', items: [
     { key: 'teams', label: '组队管理', any: ['team:read'] },
+    { key: 'teamgov', label: '组队治理台', any: ['team:read'] },
     { key: 'contests', label: '竞赛与报名', any: ['ct:read'] },
     { key: 'fees', label: '报销台账', any: ['ct:fee:read'] },
     { key: 'contestgov', label: '赛事治理台', any: ['ct:read'] },

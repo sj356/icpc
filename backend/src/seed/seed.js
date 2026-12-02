@@ -2031,6 +2031,207 @@ function main() {
     node: 'deadline_1', sent_at: d(-6 + i), channel: 'inner', created_by: '系统',
   }, null));
 
+  /* ------------------------------------------------------------------ 22.20 v1.7 主题讨论 8：组队管理（能力评估 / 申请审批 / 档案 / 调整 / 排名 / 资格） */
+  const tidList = db.all('SELECT id,name,captain_member_id,term_code FROM team_team WHERE is_deleted=0 ORDER BY id');
+  const evalDims = [
+    ['algo', '算法基础', 0.25], ['code', '代码实现', 0.2], ['debug', 'Debug 与对拍', 0.15],
+    ['topic', '专题短板', 0.2], ['contest', '正式赛发挥', 0.2],
+  ];
+  const TAGS = ['DP', '图论', '字符串', '数据结构', '数学', '计算几何', '网络流', '搜索'];
+
+  /* 22.20.1 能力模型（34/21 楼：维度与固定权重写成可配置模型，合计必须为 1） */
+  const evalModelId = db.insert('team_eval_model', {
+    name: '2026 秋校队能力模型 v1', term_code: TERM, enabled: 1, builtin: 1,
+    dims: JSON.stringify(evalDims.map(([code, label, weight]) => ({ code, label, weight }))),
+    note: '依据 34/21 楼把「算法基础、代码实现、Debug、专题短板、正式赛发挥」五维与权重固定下来；权重合计 1.00',
+  }, null);
+
+  /* 22.20.2 个人能力评估（version_no 版本化 + 复核 + 存档，37/36/27/26/19/8 楼） */
+  const inTeamIds = db.all("SELECT DISTINCT member_id FROM team_member WHERE status='active' AND is_deleted=0").map((r) => r.member_id);
+  const candPool = activeMembers.filter((m) => !inTeamIds.includes(m.id)).slice(0, 5);
+  const evalIds = [];
+  const evalStatus = ['archived', 'reviewed', 'reviewed', 'draft', 'reviewed', 'archived'];
+  [...inTeamIds.slice(0, 12), ...candPool.map((m) => m.id)].forEach((mid, i) => {
+    const m = db.get('SELECT id,name,rating,grade FROM mem_member WHERE id=?', [mid]);
+    const base = 50 + Math.min(38, Math.max(0, (Number(m.rating || 1500) - 1150) / 16));
+    const dims = {};
+    let total = 0;
+    evalDims.forEach(([code, label, weight], k) => {
+      const score = Math.round(Math.min(98, Math.max(35, base + ri(-13, 13) + (k === 0 ? 4 : 0))) * 10) / 10;
+      dims[code] = { label, weight, auto: score, manual: null, score };
+      total += score * weight;
+    });
+    const final = Math.round(total * 10) / 10;
+    const st = evalStatus[i % evalStatus.length];
+    const strong = pickSome(TAGS, 3);
+    evalIds.push(db.insert('team_eval', {
+      member_id: mid, term_code: TERM, version_no: 1, model_id: evalModelId,
+      dims: JSON.stringify(dims), radar: JSON.stringify(Object.fromEntries(Object.entries(dims).map(([k, v]) => [k, v.score]))),
+      tags: JSON.stringify(strong), auto_score: final, manual_score: null, final_score: final,
+      rating: final >= 85 ? 'A' : final >= 70 ? 'B' : final >= 55 ? 'C' : 'D',
+      solved_count: db.value('SELECT COALESCE(SUM(solved_count),0) FROM trn_score WHERE member_id=? AND is_deleted=0', [mid]) || 0,
+      accuracy: Number((0.55 + rnd() * 0.35).toFixed(3)),
+      weak_points: JSON.stringify(TAGS.filter((t) => !strong.includes(t)).slice(0, 2)),
+      strong_points: JSON.stringify(strong),
+      data_from: JSON.stringify({ trn_score: 1, trn_assignment: 1, ct_result: 1, pf_capability: 1 }),
+      source: 'auto', status: st,
+      reviewer: st === 'draft' ? null : coach.name, reviewed_at: st === 'draft' ? null : d(-9),
+      review_note: st === 'draft' ? null : (st === 'archived' ? '存档，作为本学期组队与资格判定依据' : '教练已复核各维度分'),
+    }, null));
+  });
+
+  /* 22.20.3 队员个人信息（33 楼新增诉求：组队时能参考基础信息） */
+  const ROLE_SEQ = ['reader', 'coder', 'debugger'];
+  [...inTeamIds.slice(0, 12), ...candPool.map((m) => m.id)].forEach((mid, i) => {
+    const m = db.get('SELECT id,name,grade,major FROM mem_member WHERE id=?', [mid]);
+    db.insert('team_profile', {
+      member_id: mid, term_code: TERM, grade: m.grade, major: m.major || '软件工程',
+      intent_role: ROLE_SEQ[i % 3],
+      time_slots: JSON.stringify(i % 4 === 0 ? ['周一晚', '周三晚', '周六全天'] : ['周二晚', '周四晚', '周日全天']),
+      strengths: pickSome(TAGS, 2).join('、'), weaknesses: pickSome(TAGS, 2).join('、'),
+      goal: i % 3 === 0 ? '区域赛拿奖牌' : (i % 3 === 1 ? '补齐图论与 DP 短板' : '进校队主力'),
+      mobile: `138${String(25000000 + mid * 137).slice(0, 8)}`,
+      privacy: i % 5 === 0 ? 'admin' : 'team', filled_at: d(-14 - (i % 5)),
+    }, null);
+  });
+
+  /* 22.20.4 组队申请（学员发起 → 邀请 → 在线确认 → 待老师审核，36/33/15/9/2 楼） */
+  const applyPeople = candPool.slice(0, 3).map((m) => m.id);
+  if (applyPeople.length === 3) {
+    const applyId = db.insert('team_apply', {
+      code: db.nextCode('team_apply', 'code', 'TMA', 4), name: '待审·三分归元', team_type: 'formal',
+      contest_type: 'xcpc_regional', term_code: TERM, applicant_member_id: applyPeople[0],
+      captain_member_id: applyPeople[0], invite_members: JSON.stringify(applyPeople.slice(1)),
+      roles: JSON.stringify({ [applyPeople[0]]: 'captain', [applyPeople[1]]: 'reader', [applyPeople[2]]: 'coder' }),
+      goal_contest: '第 50 届 ICPC 亚洲区域赛（武汉站）', reason: '三人知识点互补：图论 + 字符串 + 计算几何，缺 DP 专项',
+      status: 'all_confirmed', confirm_deadline: d(3),
+    }, null);
+    applyPeople.forEach((mid, i) => db.insert('team_apply_confirm', {
+      apply_id: applyId, member_id: mid, seat: i + 1, role: i === 0 ? 'captain' : ROLE_SEQ[i],
+      status: 'accepted', confirmed_at: d(-3 + i), note: i === 0 ? '发起人自带确认' : '同意入队',
+    }, null));
+    const applyInvite = candPool[3] ? candPool[3].id : null;
+    if (applyInvite) {
+      const applyId2 = db.insert('team_apply', {
+        code: db.nextCode('team_apply', 'code', 'TMA', 4), name: '待确认·慢即是快', team_type: 'trial',
+        contest_type: 'xcpc_online', term_code: TERM, applicant_member_id: candPool[3].id,
+        captain_member_id: candPool[3].id, invite_members: JSON.stringify(candPool[4] ? [candPool[4].id] : []),
+        roles: JSON.stringify({ [candPool[3].id]: 'captain' }), goal_contest: '蓝桥杯校内选拔',
+        reason: '两人先拉起试训队，后续补第三人', status: 'partial', confirm_deadline: d(2),
+      }, null);
+      db.insert('team_apply_confirm', { apply_id: applyId2, member_id: candPool[3].id, seat: 1, role: 'captain', status: 'accepted', confirmed_at: d(-1), note: '发起人自带确认' }, null);
+      if (candPool[4]) db.insert('team_apply_confirm', { apply_id: applyId2, member_id: candPool[4].id, seat: 2, role: 'reader', status: 'pending' }, null);
+    }
+  }
+
+  /* 22.20.5 队伍动态调整两级审批（34/27/17 楼：队长一审 + 管理员二审，原因必填、前后结构留痕） */
+  if (tidList.length) {
+    const t0 = tidList[0];
+    const roster0 = db.all("SELECT member_id,seat,role FROM team_member WHERE team_id=? AND status='active' ORDER BY seat", [t0.id]);
+    const f0 = roster0.map((r) => ({ member_id: r.member_id, name: db.value('SELECT name FROM mem_member WHERE id=?', [r.member_id]), seat: r.seat, role: r.role }));
+    const to0 = f0.map((r, i) => ({ ...r, role: i === 1 ? 'captain' : (r.role === 'captain' ? 'member' : r.role) }));
+    if (f0.length === 3) {
+      const capChangeId = db.insert('team_change', {
+        change_no: db.nextCode('team_change', 'change_no', 'TMC', 4), team_id: t0.id, type: 'captain',
+        from_members: JSON.stringify(f0), to_members: JSON.stringify(to0), applicant_member_id: f0[0].member_id,
+        reason: '原队长转任主编码，改由读题手带队（课业冲突导致无法组织训练）', status: 'executed',
+        captain_by: coach.name, captain_at: d(-24), captain_note: '同意，队长换人理由充分',
+        admin_by: president.name, admin_at: d(-23), admin_note: '二审通过，队伍信息已重新锁定',
+        executed_at: d(-23), exec_result: JSON.stringify({ out: [], in: [], role_swap: [f0[0].member_id, f0[1].member_id] }),
+      }, null);
+      db.update('team_team', t0.id, { captain_member_id: f0[1].member_id, captain_mode: 'assign' }, null);
+      db.update('team_member', db.value("SELECT id FROM team_member WHERE team_id=? AND member_id=?", [t0.id, f0[0].member_id]), { role: 'member' }, null);
+      db.update('team_member', db.value("SELECT id FROM team_member WHERE team_id=? AND member_id=?", [t0.id, f0[1].member_id]), { role: 'captain' }, null);
+
+      db.insert('team_change', {
+        change_no: db.nextCode('team_change', 'change_no', 'TMC', 4), team_id: tidList[1] ? tidList[1].id : t0.id, type: 'replace',
+        from_members: JSON.stringify(f0),
+        to_members: JSON.stringify([f0[0], f0[1], { member_id: candPool[0] ? candPool[0].id : f0[2].member_id, name: candPool[0] ? candPool[0].name : f0[2].name, seat: 3, role: 'member' }]),
+        applicant_member_id: f0[1].member_id, reason: '第三人长期缺训且不补题，申请换成本学期评估 B 级的替补',
+        status: 'draft',
+      }, null);
+      db.insert('team_change', {
+        change_no: db.nextCode('team_change', 'change_no', 'TMC', 4), team_id: tidList[1] ? tidList[1].id : t0.id, type: 'quit',
+        from_members: JSON.stringify(f0), to_members: JSON.stringify([f0[0], f0[1]].map((x, i) => ({ ...x, seat: i + 1 }))),
+        applicant_member_id: f0[2].member_id, reason: '本人申请退出（转专业后课程冲突），愿意打完本学期已报名赛事',
+        status: 'captain_ok', captain_by: coach.name, captain_at: d(-2), captain_note: '同意退队，待竞赛部二签',
+      }, null);
+    }
+  }
+
+  /* 22.20.6 队伍档案快照（34/27/11 楼：成员构成 / 训练记录 / 竞赛成绩 / 目标赛事，可版本对比） */
+  tidList.slice(0, 2).forEach((t, i) => {
+    const mem = db.all("SELECT tm.member_id, tm.seat, tm.role, m.name FROM team_member tm JOIN mem_member m ON m.id=tm.member_id WHERE tm.team_id=? AND tm.status='active' ORDER BY tm.seat", [t.id])
+      .map((x) => ({ member_id: x.member_id, name: x.name, seat: x.seat, role: x.role, eval_score: db.value("SELECT final_score FROM team_eval WHERE member_id=? AND term_code=? ORDER BY version_no DESC", [x.member_id, TERM]) }));
+    const ids = mem.map((x) => x.member_id);
+    db.insert('team_archive', {
+      team_id: t.id, term_code: TERM, version_no: 1, snapshot_date: d(-30),
+      members: JSON.stringify(mem),
+      train: JSON.stringify({
+        own_tasks: db.value('SELECT COUNT(*) FROM trn_task WHERE team_id=? AND is_deleted=0', [t.id]) || 0,
+        solved: ids.length ? (db.value(`SELECT COALESCE(SUM(solved_count),0) FROM trn_score WHERE member_id IN (${ids.map(() => '?').join(',')})`, ids) || 0) : 0,
+        checkins: ids.length ? (db.value(`SELECT COUNT(*) FROM trn_checkin WHERE member_id IN (${ids.map(() => '?').join(',')}) AND status IN ('normal','late','present')`, ids) || 0) : 0,
+        source: 'trn_task / trn_score / trn_checkin（复用训练域，不另建一套）',
+      }),
+      contest: JSON.stringify({
+        count: db.value('SELECT COUNT(*) FROM ct_result WHERE team_id=? AND is_deleted=0', [t.id]) || 0,
+        medals: db.value("SELECT COUNT(*) FROM ct_result WHERE team_id=? AND medal IN ('gold','silver','bronze')", [t.id]) || 0,
+        best_rank: db.value('SELECT MIN(rank_no) FROM ct_result WHERE team_id=?', [t.id]) || null,
+        source: 'ct_result / ms_result',
+      }),
+      rank: JSON.stringify({ rank_no: i + 1, score_total: 78.4 - i * 4.1 }),
+      goal_contest: i === 0 ? '第 50 届 ICPC 亚洲区域赛（武汉站）' : '2026 CCPC 网络预选赛',
+      target_rank: i === 0 ? '银牌区（前 40%）' : '晋级现场赛',
+      status: i === 0 ? 'published' : 'draft', owner_member_id: t.captain_member_id,
+      note: i === 0 ? '上学期结束后归档，作为本学期目标基线' : null,
+    }, null);
+  });
+
+  /* 22.20.7 队伍排名批次与六维明细（34/16/5 楼：竞赛/刷题/正确率/稳定性/出勤 + 能力评估） */
+  const rankWeights = { contest: 0.3, solved: 0.2, accuracy: 0.15, attendance: 0.15, stability: 0.1, eval: 0.1 };
+  const rankBatchId = db.insert('team_rank_batch', {
+    term_code: TERM, batch_no: 1, computed_by: coach.name, weights: JSON.stringify(rankWeights),
+    note: `共 ${tidList.length} 支队伍，名单来自在队成员`,
+  }, null);
+  tidList.forEach((t, i) => {
+    const parts = {
+      contest: 92 - i * 9, solved: 86 - i * 7, accuracy: 84 - i * 6,
+      attendance: 95 - i * 4, stability: 100 - i * 0, eval: 80 - i * 5,
+    };
+    const total = Math.round(Object.entries(parts).reduce((s, [k, v]) => s + v * rankWeights[k], 0) * 10) / 10;
+    db.insert('team_rank', {
+      batch_id: rankBatchId, team_id: t.id, rank_no: i + 1, prev_rank_no: null, delta: null,
+      score_total: total, parts: JSON.stringify(parts), solved: 320 - i * 40,
+      accuracy: parts.accuracy / 100, contest_score: parts.contest, stability: parts.stability / 100, attendance: parts.attendance,
+    }, null);
+    db.update('team_team', t.id, { stability: parts.stability / 100 }, null);
+  });
+
+  /* 22.20.8 参赛资格方案（34/16 楼：按排名自动筛前 N 队 + 人工调整留痕） */
+  if (tidList.length >= 3) {
+    const qualId = db.insert('team_qual', {
+      target_type: 'other', target_id: null, target_name: '第 50 届 ICPC 区域赛（校内选拔名额）',
+      term_code: TERM, rank_batch_id: rankBatchId, cutoff_count: 2, mode: 'auto', status: 'published',
+      published_by: president.name, published_at: d(-5),
+      note: '按第 1 批排名取前 2 队；第 3 队按候补保留，如有人放弃则顺位递补',
+    }, null);
+    db.all('SELECT team_id, rank_no FROM team_rank WHERE batch_id=? ORDER BY rank_no', [rankBatchId]).forEach((r, i) => {
+      const res = i < 2 ? 'qualified' : 'backup';
+      db.insert('team_qual_item', {
+        qual_id: qualId, team_id: r.team_id, rank_no: r.rank_no, auto_result: res, final_result: res,
+        confirmed_at: res === 'qualified' ? d(-4) : null,
+      }, null);
+    });
+    const third = db.get('SELECT * FROM team_rank WHERE batch_id=? ORDER BY rank_no LIMIT 1 OFFSET 2', [rankBatchId]);
+    if (third) {
+      const item = db.get('SELECT * FROM team_qual_item WHERE qual_id=? AND team_id=?', [qualId, third.team_id]);
+      db.update('team_qual_item', item.id, {
+        final_result: 'qualified', adjust_reason: '第 2 名队伍有两人与区域赛时间冲突，竞赛部同意把名额顺延给第 3 名',
+        operator: president.name, operated_at: d(-4),
+      }, null);
+    }
+  }
+
   console.log('[seed] 完成，数据量统计：');
   ['mem_member', 'mem_apply', 'mem_cert', 'qb_knowledge', 'qb_problem', 'trn_task', 'trn_assignment', 'trn_checkin', 'trn_score',
     'camp_camp', 'camp_schedule', 'team_team', 'ct_contest', 'ct_result', 'ct_fee_record', 'asm_record',
@@ -2041,7 +2242,9 @@ function main() {
     'ct_form_field', 'ct_reg_history', 'ct_trip', 'ct_doc', 'ct_team_score', 'sys_remind_log',
     'ms_series', 'ms_round', 'ms_account', 'ms_registration', 'ms_result', 'ms_solve', 'ms_import_batch', 'ms_makeup', 'ms_review',
     'camp_roster_lock', 'camp_roster_change', 'camp_elimination', 'camp_fee_plan', 'camp_fee_payment', 'camp_stay_apply',
-    'camp_outing', 'camp_blacklist', 'camp_mentor_slot', 'camp_mentor_log', 'camp_entry_test', 'camp_team_rule', 'camp_daily_report'].forEach((t) =>
+    'camp_outing', 'camp_blacklist', 'camp_mentor_slot', 'camp_mentor_log', 'camp_entry_test', 'camp_team_rule', 'camp_daily_report',
+    'team_eval_model', 'team_eval', 'team_profile', 'team_apply', 'team_apply_confirm', 'team_change', 'team_archive',
+    'team_rank_batch', 'team_rank', 'team_qual', 'team_qual_item'].forEach((t) =>
     console.log(`   ${t.padEnd(20)} ${db.value(`SELECT COUNT(*) AS c FROM ${t}`)}`));
   console.log('\n[seed] 演示账号：admin/admin123, president/123456, coach/123456, director/123456, member/123456, observer/123456');
   console.log('[seed] 启动服务：npm start  →  http://localhost:5178');

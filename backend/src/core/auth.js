@@ -60,7 +60,8 @@ const PERMS = {
   ],
   vice_president: [
     'member:read', 'member:update', 'org:read', 'asm:read', 'asm:calculate', 'qb:read',
-    'trn:read', 'trn:assign', 'camp:read', 'camp:signup', 'camp:roster', 'camp:fee', 'team:read', 'ct:read', 'ct:register', 'ct:approve',
+    'trn:read', 'trn:assign', 'camp:read', 'camp:signup', 'camp:roster', 'camp:fee', 'team:read',
+    'team:update', 'team:approve', 'team:rank', 'ct:read', 'ct:register', 'ct:approve',
     'ct:fee:read', 'ct:fee:review', 'ct:notice', 'ct:role', 'ct:checkin', 'ct:issue',
     'ct:form', 'ct:export', 'ct:trip',
     'ms:read', 'ms:manage', 'ms:result',
@@ -82,14 +83,14 @@ const PERMS = {
   ],
   captain: [
     'member:read', 'qb:read', 'trn:read', 'trn:assign', 'camp:read', 'camp:signup',
-    'team:read', 'team:update', 'ct:read', 'ct:register', 'ms:read', 'pf:read', 'rpt:read', 'change:create',
+    'team:read', 'team:update', 'team:apply', 'team:approve', 'ct:read', 'ct:register', 'ms:read', 'pf:read', 'rpt:read', 'change:create',
   ],
   member: [
     'member:read', 'qb:read', 'qb:solution', 'trn:read', 'trn:do', 'camp:read', 'camp:signup',
-    'team:read', 'ct:read', 'ct:register', 'ms:read', 'pf:read', 'pf:survey', 'ntf:read', 'rpt:read',
+    'team:read', 'team:apply', 'ct:read', 'ct:register', 'ms:read', 'pf:read', 'pf:survey', 'ntf:read', 'rpt:read',
     'appeal:create', 'change:create',
   ],
-  observer: ['member:read', 'qb:read', 'trn:read', 'ms:read', 'pf:read', 'ntf:read', 'appeal:create', 'change:create'],
+  observer: ['member:read', 'qb:read', 'trn:read', 'ms:read', 'pf:read', 'ntf:read', 'appeal:create', 'change:create', 'team:read'],
 };
 
 function roleCan(role, perm) {

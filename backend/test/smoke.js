@@ -2392,6 +2392,275 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       check('24 个新字典类型已注册', ['ms_platform', 'ms_round_status', 'roster_lock_stage', 'team_rule_mode', 'outing_status', 'blacklist_level', 'mentor_mode', 'camp_fee_status'].every((k) => dicts.data[k]), Object.keys(dicts.data).length);
       check('ct_remind_scene 扩到 8 项', dicts.data.ct_remind_scene.length === 8, dicts.data.ct_remind_scene.map((x) => x.code));
     }
+
+    /* ================================================================= 51 组队治理（主题讨论 8 / teamgov 上半：评估 · 个人信息 · 申请审批） */
+    console.log('\n[51] 能力评估 + 队员个人信息 + 组队申请审批（38 条回复收敛，迁移 009 team_ 域）');
+    {
+      /* ① 概览 / 暂缓 / 边界（34/22/21/14 楼：先说清与集训、训练两域的边界） */
+      const ov = await req('GET', '/teamgov/overview', undefined, coachT);
+      check('组队概览七块数据齐备（队伍/申请/调整/评估/档案/排名/资格）',
+        ov.code === 0 && ov.data.teams >= 4 && ov.data.max_seats === 3
+        && ['邀请中', '待审核', '已建队', '失效'].every((k) => ov.data.apply_stage[k] !== undefined)
+        && ['changes_pending', 'eval_unreviewed', 'archives', 'rank_batches', 'quals_published'].every((k) => ov.data[k] !== undefined),
+        ov.data && ov.data.apply_stage);
+      const df = await req('GET', '/teamgov/defer', undefined, coachT);
+      check('暂缓清单逐条标楼号（性格匹配/默契度/AI 推荐/抓榜）', df.code === 0 && df.data.deferred.length >= 5 && df.data.deferred.every((x) => !!x.floors), df.data && df.data.deferred.map((x) => x.item));
+      check('剔除清单写明 FR-TEAM-005 复用训练域（14/22 楼）',
+        df.data.removed.some((x) => /FR-TEAM-005/.test(x.item) && /trn_task/.test(x.replacement)), df.data.removed.map((x) => x.item));
+      check('集训组队规则明确沿用 camp_team_rule（不重复造）', df.data.removed.some((x) => /camp_team_rule/.test(x.replacement)), df.data.removed.length);
+      const bd = await req('GET', '/teamgov/boundary', undefined, coachT);
+      check('边界视图只读引用训练域（每队都指向 /api/teams/:id/training）',
+        bd.code === 0 && bd.data.items.length >= 4 && bd.data.items.every((x) => x.view_api === `/api/teams/${x.team_id}/training`), bd.data && bd.data.items.length);
+      check('边界视图给出每队复用任务/成绩/模拟卷计数', bd.data.items.every((x) => x.own_tasks !== undefined && x.contest_results !== undefined && x.mock_papers !== undefined), bd.data.items[0]);
+
+      /* ② 能力模型与评估（34/26/21/19/12/8 楼：五维固定权重 + 客观人工双轨 + 版本留痕） */
+      const em = await req('GET', '/teamgov/eval-models', undefined, coachT);
+      check('默认五维模型（算法/代码/Debug/专题/竞赛）权重合计为 1',
+        em.code === 0 && em.data.default_dims.length === 5 && Math.abs(em.data.default_dims.reduce((s, x) => s + x.weight, 0) - 1) < 0.001 && !!em.data.active_model_id,
+        em.data && em.data.default_dims.map((x) => x.code));
+      const badW = await req('POST', '/teamgov/eval-models', { name: '冒烟·权重不为一', dims: [{ code: 'algo', weight: 0.5 }, { code: 'code', weight: 0.3 }] }, coachT);
+      check('维度权重合计不为 1 被拦（40292）', badW.code === 40292, badW.msg);
+      const dupD = await req('POST', '/teamgov/eval-models', { name: '冒烟·重复维度', dims: [{ code: 'algo', weight: 0.6 }, { code: 'algo', weight: 0.4 }] }, coachT);
+      check('维度代码重复被拦（40293）', dupD.code === 40293, dupD.msg);
+      const mk = await req('POST', '/teamgov/eval-models', {
+        name: '冒烟·四维模型', note: '冒烟：验证权重校验与启用切换',
+        dims: [{ code: 'algo', label: '算法', weight: 0.4 }, { code: 'code', label: '编码', weight: 0.3 }, { code: 'debug', label: '调试', weight: 0.2 }, { code: 'contest', label: '竞赛', weight: 0.1 }],
+      }, coachT);
+      check('新模型建立并回显权重合计', mk.code === 0 && mk.data.weight_sum === 1, mk.data);
+      const em2 = await req('GET', '/teamgov/eval-models', undefined, coachT);
+      check('同一学期只保留一个启用模型', em2.data.active_model_id === mk.data.id && em2.data.items.filter((x) => x.enabled).length === 1, em2.data.items.map((x) => [x.id, x.enabled]));
+      const backModel = em.data.items.find((x) => x.id !== mk.data.id && x.term_match) || em.data.items.find((x) => x.id !== mk.data.id);
+      check('可切回原启用模型', !backModel || (await req('PATCH', `/teamgov/eval-models/${backModel.id}/enabled`, { enabled: true }, coachT)).code === 0);
+
+      const dry = await req('POST', '/teamgov/evals/compute', { memberIds: [6, 7], dryRun: true }, coachT);
+      check('试算不落库且回显客观数据来源（刷题/竞赛/能力标签）',
+        dry.code === 0 && dry.data.dry_run === true && dry.data.preview.length === 2 && dry.data.preview[0].solved !== undefined, dry.data);
+      const comp = await req('POST', '/teamgov/evals/compute', { memberIds: [6, 7] }, coachT);
+      check('批量生成能力评估并递增版本号', comp.code === 0 && comp.data.computed === 2 && comp.data.items.every((x) => x.version_no >= 1), comp.data && comp.data.items);
+      const evl = await req('GET', '/teamgov/evals?memberId=6', undefined, coachT);
+      check('评估列表带多维明细与评级', evl.code === 0 && evl.data.list.length >= 1 && Object.keys(evl.data.list[0].dims).length === 5 && !!evl.data.list[0].rating,
+        evl.data && evl.data.list[0] && Object.keys(evl.data.list[0].dims));
+      const hist = await req('GET', '/teamgov/evals/6/history', undefined, coachT);
+      check('历史版本可对比成长趋势（26/12/8 楼）',
+        hist.code === 0 && hist.data.versions >= 2 && hist.data.trend.length === hist.data.versions && Object.keys(hist.data.dim_trend).length === 5,
+        hist.data && { v: hist.data.versions, g: hist.data.growth });
+      const eid = comp.data.items[0].eval_id;
+      const rev0 = await req('POST', `/teamgov/evals/${eid}/review`, { pass: false }, coachT);
+      check('打回评估必须写原因（40297）', rev0.code === 40297, rev0.msg);
+      const rev1 = await req('POST', `/teamgov/evals/${eid}/review`, { pass: true, dims: { algo: 88 }, note: '冒烟：教练复核算法维度' }, coachT);
+      check('复核可人工覆盖维度分并记复核人', rev1.code === 0 && rev1.data.status === 'reviewed', rev1.data);
+      const evArch = await req('GET', '/teamgov/evals?status=archived', undefined, coachT);
+      check('已存档评估不能再复核（40296）', !evArch.data.list.length || (await req('POST', `/teamgov/evals/${evArch.data.list[0].id}/review`, { pass: true }, coachT)).code === 40296, evArch.data && evArch.data.total);
+      const rep = await req('GET', '/teamgov/eval-report/6', undefined, coachT);
+      check('个人能力报告可生成（26 楼要导出）', rep.code === 0 && /各维度得分/.test(rep.data.markdown || ''), (rep.data && rep.data.file_name));
+      const repCsv = await req('GET', '/teamgov/eval-report/6?format=csv', undefined, coachT);
+      check('能力报告可导出 CSV 交教练存档', repCsv.__status === 200 && /维度/.test(repCsv.raw || ''), (repCsv.raw || '').slice(0, 40));
+      const mx = await req('GET', '/teamgov/eval-matrix', undefined, coachT);
+      check('能力矩阵按人×维度铺开并统计算维度覆盖',
+        mx.code === 0 && mx.data.items.length >= 1 && mx.data.columns.length === 5 && Object.keys(mx.data.coverage_by_dim).length === 5, mx.data && { n: mx.data.items.length });
+
+      /* ③ 队员个人信息（33 楼新增；按可见范围隐藏手机号） */
+      const pf = await req('GET', '/teamgov/profiles', undefined, coachT);
+      check('个人信息列表按可见范围过滤并统计未填', pf.code === 0 && pf.data.total >= 1 && pf.data.unfilled !== undefined, { total: pf.data.total, hidden: pf.data.hidden });
+      check('意向分工按字典翻译', pf.data.items.some((x) => x.intent_role && x.intent_role_label), pf.data.items.slice(0, 2).map((x) => x.intent_role));
+      const pfOne = await req('GET', `/teamgov/profile/${pf.data.items[0].member_id}`, undefined, coachT);
+      check('单条个人信息回显时间段与目标', pfOne.code === 0 && pfOne.data.filled === true && Array.isArray(pfOne.data.profile.time_slots), pfOne.data && pfOne.data.profile && pfOne.data.profile.goal);
+      const pfBad = await req('PUT', `/teamgov/profile/${pf.data.items[0].member_id}`, { mobile: '123' }, coachT);
+      check('手机号格式强校验（40304）', pfBad.code === 40304, pfBad.msg);
+      const pfBadVis = await req('PUT', `/teamgov/profile/${pf.data.items[0].member_id}`, { privacy: 'public' }, coachT);
+      check('可见范围取值受字典约束（40303）', pfBadVis.code === 40303, pfBadVis.msg);
+
+      /* ④ 组队申请审批链（36/33/15/10/9/2 楼：发起→邀请→在线确认→老师审核→建队并锁定） */
+      const cc = await req('GET', '/teamgov/captain-candidates', undefined, coachT);
+      const ccItems = cc.data.items || [];
+      check('队长候选人按已复核评估综合分排序', cc.code === 0 && ccItems.length >= 3 && ccItems[0].final_score >= ccItems[ccItems.length - 1].final_score, ccItems.slice(0, 2));
+      check('候选人标注是否已在队（27 楼：能推选但不能拉已在队的人）', ccItems.every((x) => x.available === 0 || x.available === 1), ccItems.length);
+      /* 组队申请要用「当前不在任何队伍」的会员，避免撞 40073/40308 */
+      const tgTeamAll = await req('GET', '/teams?size=100', undefined, coachT);
+      const busy = new Set();
+      (tgTeamAll.data.list || []).forEach((t) => (t.members || []).filter((m) => m.status === 'active').forEach((m) => busy.add(m.member_id)));
+      const memAll = await req('GET', '/members?size=200', undefined, admin);
+      const apBusy = await req('GET', '/teamgov/applies?size=100', undefined, admin);
+      const apBusyIds = new Set((apBusy.data.list || [])
+        .filter((a) => ['invited', 'partial', 'all_confirmed'].includes(a.status))
+        .map((a) => a.applicant_member_id));
+      const freeIds = (memAll.data.list || [])
+        .filter((m) => !busy.has(m.id) && !apBusyIds.has(m.id) && ['active', 'probation'].includes(m.member_status))
+        .map((m) => m.id);
+      const avail = freeIds.map((id) => ({ member_id: id }));
+      check('可组队会员池足够发起一支 3 人队（不在任何队伍）', avail.length >= 3, { free: avail.length, teams: (tgTeamAll.data.list || []).length });
+      const apDup = await req('POST', '/teamgov/applies', { name: bd.data.items[0].team_name, applicantMemberId: avail[0].member_id }, admin);
+      check('与已有队伍同名的申请被拦（40306）', apDup.code === 40306, apDup.msg);
+      const apIncomplete = await req('POST', '/teamgov/applies', { name: '冒烟·缺人不声明', applicantMemberId: avail[0].member_id, inviteMemberIds: [avail[1].member_id] }, admin);
+      check('人数不足且不声明 allowIncomplete 被拦（40314）', apIncomplete.code === 40314, apIncomplete.msg);
+      const ap0 = await req('POST', '/teamgov/applies', {
+        name: '冒烟·三人行', applicantMemberId: avail[0].member_id,
+        inviteMemberIds: [avail[1].member_id, avail[2].member_id],
+        roles: { [avail[0].member_id]: 'captain', [avail[1].member_id]: 'reader', [avail[2].member_id]: 'coder' },
+        goalContest: '冒烟目标赛事', reason: '冒烟：三人知识点互补',
+      }, admin);
+      check('发起组队申请并生成 3 条待确认', ap0.code === 0 && ap0.data.confirms.length === 3 && ap0.data.status === 'invited', ap0.data && { st: ap0.data.status, c: ap0.data.confirms.length });
+      const apDupApplicant = await req('POST', '/teamgov/applies', { name: '冒烟·重复发起', applicantMemberId: avail[0].member_id, allowIncomplete: 1 }, admin);
+      check('同一发起人已有在流程申请（40309）', apDupApplicant.code === 40309, apDupApplicant.msg);
+      const apOther = await req('POST', `/teamgov/applies/${ap0.data.id}/confirm`, { memberId: avail[1].member_id }, memberT);
+      check('非本人不能代确认（40319 或 40318）', [40319, 40318].includes(apOther.code) || apOther.__status === 403, { code: apOther.code, st: apOther.__status });
+      const apNoReason = await req('POST', `/teamgov/applies/${ap0.data.id}/confirm`, { memberId: avail[1].member_id, pass: false }, admin);
+      check('拒绝邀请必须写原因（40320）', apNoReason.code === 40320, apNoReason.msg);
+      const cn1 = await req('POST', `/teamgov/applies/${ap0.data.id}/confirm`, { memberId: avail[1].member_id }, admin);
+      check('队员在线确认后申请转为部分确认', cn1.code === 0 && cn1.data.apply_status === 'partial', cn1.data);
+      const cn1Again = await req('POST', `/teamgov/applies/${ap0.data.id}/confirm`, { memberId: avail[1].member_id }, admin);
+      check('重复确认幂等（already=true）', cn1Again.code === 0 && cn1Again.data.already === true, cn1Again.data);
+      const cn2 = await req('POST', `/teamgov/applies/${ap0.data.id}/confirm`, { memberId: avail[2].member_id }, admin);
+      check('全员确认后进入待审核', cn2.code === 0 && cn2.data.apply_status === 'all_confirmed' && cn2.data.pending === 0, cn2.data);
+      const rvNo = await req('POST', `/teamgov/applies/${ap0.data.id}/review`, { pass: false }, coachT);
+      check('审核驳回必须写原因（40322）', rvNo.code === 40322, rvNo.msg);
+      const rv = await req('POST', `/teamgov/applies/${ap0.data.id}/review`, { pass: true, note: '冒烟：审核通过' }, coachT);
+      check('老师审核通过即生成队伍编号并锁定（16 楼）', rv.code === 0 && rv.data.status === 'formed' && /^TM\d+$/.test(rv.data.team_code || ''), rv.data);
+      const newTeamId = rv.data.team_id;
+      const tAll = await req('GET', '/teams?size=100', undefined, coachT);
+      const tNew = (tAll.data.list || []).find((x) => x.id === newTeamId);
+      check('新建队伍为锁定状态且成员 3 人', !!tNew && Number(tNew.locked) === 1 && (tNew.members || []).filter((m) => m.status === 'active').length === 3,
+        tNew && { locked: tNew.locked, m: (tNew.members || []).filter((m) => m.status === 'active').length });
+      check('已建队申请不能撤回（40324）', (await req('POST', `/teamgov/applies/${ap0.data.id}/withdraw`, {}, admin)).code === 40324);
+      const ap1 = await req('POST', '/teamgov/applies', { name: '冒烟·单人行', applicantMemberId: avail[3] ? avail[3].member_id : avail[0].member_id, allowIncomplete: 1, captainMode: 'appoint', captainMemberId: avail[4] ? avail[4].member_id : avail[1].member_id }, admin);
+      const ap1Cancel = ap1.code === 0 ? await req('POST', `/teamgov/applies/${ap1.data.id}/withdraw`, { reason: '冒烟：撤回' }, admin) : ap1;
+      check('未建队的申请可撤回并作废待确认', ap1Cancel.code === 0 && ap1Cancel.data.status === 'cancelled', ap1Cancel.data);
+      const exp = await req('POST', '/teamgov/applies/expire-check', {}, coachT);
+      check('邀请超时可批量作废（幂等扫描）', exp.code === 0 && exp.data.scanned !== undefined, exp.data);
+    }
+
+    /* ================================================================= 52 动态调整 · 队伍档案 · 排名 · 参赛资格 */
+    console.log('\n[52] 队伍动态调整两级审批 + 档案 + 六维排名 + 参赛资格（17/5/16/11 楼）');
+    {
+      const tgTeams = await req('GET', '/teamgov/boundary', undefined, coachT);
+      const tg0 = tgTeams.data.items[0];
+      const tgCand = await req('GET', '/teamgov/captain-candidates', undefined, coachT);
+      const tgAvail = (tgCand.data.items || []).filter((x) => x.available);
+      const tgAll = await req('GET', '/teams?size=100', undefined, coachT);
+      const tgRow = (tgAll.data.list || []).find((x) => x.id === tg0.team_id) || { members: [] };
+      const tgMem = (tgRow.members || []).filter((m) => m.status === 'active').map((m) => m.member_id);
+      const tgOut = tgMem[tgMem.length - 1];
+
+      /* ① 调整单（17 楼原话：调队/退队/重组都要申请，队长+管理员两级，留原因与前后结构） */
+      const cNoReason = await req('POST', '/teamgov/changes', { teamId: tg0.team_id, type: 'quit', outMemberId: tgOut }, coachT);
+      check('调整单缺原因被拦（40001）', cNoReason.code === 40001, cNoReason.msg);
+      const cBadOut = await req('POST', '/teamgov/changes', { teamId: tg0.team_id, type: 'quit', outMemberId: tgAvail.length ? tgAvail[0].member_id : 999999, reason: '冒烟：不在队的人退队' }, coachT);
+      check('退队人不在本队被拦（40329）', cBadOut.code === 40329, cBadOut.msg);
+      const cCapt = await req('POST', '/teamgov/changes', { teamId: tg0.team_id, type: 'captain', newCaptainId: 99999999, reason: '冒烟：指定非本队成员当队长' }, coachT);
+      check('新队长必须是本队成员（40330）', cCapt.code === 40330, cCapt.msg);
+      const cQuit = await req('POST', '/teamgov/changes', { teamId: tg0.team_id, type: 'quit', outMemberId: tgOut, reason: '冒烟：本人申请退出，课程冲突' }, coachT);
+      check('发起退队调整单并给出 out 差异（17 楼要前后结构留痕）', cQuit.code === 0 && Array.isArray(cQuit.data.out) && cQuit.data.out.length === 1, cQuit.data && cQuit.data.out);
+      const cList = await req('GET', '/teamgov/changes', undefined, coachT);
+      check('调整单列表带状态标签与待办计数', cList.code === 0 && cList.data.total >= 1 && cList.data.pending >= 1 && cList.data.list.every((x) => !!x.status_label), { total: cList.data.total, pending: cList.data.pending });
+      const cStep0 = await req('POST', `/teamgov/changes/${cQuit.data.id}/step`, { level: 'captain', pass: false }, coachT);
+      check('队长驳回调调整单必须写原因（40322）', cStep0.code === 40322, cStep0.msg);
+      const cStep1 = await req('POST', `/teamgov/changes/${cQuit.data.id}/step`, { level: 'captain', note: '冒烟：队长同意' }, coachT);
+      check('队长一审通过（draft→captain_ok）', cStep1.code === 0 && cStep1.data.status === 'captain_ok', cStep1.data);
+      const cStepEarly = await req('POST', `/teamgov/changes/${cQuit.data.id}/execute`, {}, coachT);
+      check('未过两级审核不能执行（40345）', cStepEarly.code === 40345, cStepEarly.msg);
+      const cStepMem = await req('POST', `/teamgov/changes/${cQuit.data.id}/step`, { level: 'admin' }, memberT);
+      check('普通会员无二审权（403 或 40342）', cStepMem.code === 40342 || cStepMem.__status === 403, { code: cStepMem.code });
+      const cStep2 = await req('POST', `/teamgov/changes/${cQuit.data.id}/step`, { level: 'admin', note: '冒烟：管理员二审通过' }, presidentT);
+      check('管理员二审通过（captain_ok→approved）', cStep2.code === 0 && cStep2.data.status === 'approved', cStep2.data);
+      const cExec = await req('POST', `/teamgov/changes/${cQuit.data.id}/execute`, {}, coachT);
+      check('执行调整并回显离开名单与执行后名单', cExec.code === 0 && cExec.data.executed === true && cExec.data.out.length === 1, cExec.data);
+      check('已执行的调整单不能重复执行（40344）', (await req('POST', `/teamgov/changes/${cQuit.data.id}/execute`, {}, coachT)).code === 40344);
+      const cDraft = await req('GET', '/teamgov/changes?status=draft', undefined, coachT);
+      check('存在学生提交的待审调整单（draft 可继续审）', cDraft.code === 0 && cDraft.data.list.some((x) => x.status === 'draft'), cDraft.data && cDraft.data.total);
+      const cHist = await req('GET', '/teamgov/change-history', undefined, coachT);
+      check('调整留痕按队伍聚合（含原因/审核人/进出人员）',
+        cHist.code === 0 && cHist.data.total >= 1 && cHist.data.by_team.length >= 1 && cHist.data.by_team[0].records.every((x) => !!x.reason && !!x.reviewer), cHist.data && { total: cHist.data.total, teams: cHist.data.teams });
+
+      /* ② 队伍档案（34/27/11 楼：成员/训练/竞赛/目标赛事 + 版本对比 + 全周期） */
+      const ar = await req('GET', '/teamgov/archives', undefined, coachT);
+      check('档案列表带版本号与成员数', ar.code === 0 && ar.data.total >= 1 && ar.data.items.every((x) => x.version_no >= 1 && x.member_count >= 1), ar.data && ar.data.total);
+      const arSnap = await req('POST', '/teamgov/archives/snapshot', { teamId: tg0.team_id, publish: 1, goalContest: '冒烟：区域赛', targetRank: '银牌区', note: '冒烟：生成新版本' }, coachT);
+      check('生成新版本档案（训练/竞赛数据全部来自训练域）', arSnap.code === 0 && arSnap.data.version_no >= 2 && arSnap.data.train && arSnap.data.train.source, arSnap.data && { v: arSnap.data.version_no, solved: arSnap.data.train && arSnap.data.train.solved });
+      check('发布时旧 published 版本自动转 archived（版本不丢）',
+        (await req('GET', `/teamgov/archives?teamId=${tg0.team_id}&status=published`, undefined, coachT)).data.items.length === 1);
+      const arCmp = await req('GET', `/teamgov/archives/${arSnap.data.id}/compare`, undefined, coachT);
+      check('档案版本可对比（人员进出/训练差/竞赛差/名次差）',
+        arCmp.code === 0 && Array.isArray(arCmp.data.added) && arCmp.data.train_diff && arCmp.data.contest_diff && arCmp.data.rank_diff, arCmp.data && arCmp.data.train_diff);
+      const arDet = await req('GET', `/teamgov/archives/${arSnap.data.id}`, undefined, coachT);
+      check('档案详情含全周期版本轨迹', arDet.code === 0 && arDet.data.versions.length >= 2 && arDet.data.members.length >= 1, arDet.data && arDet.data.versions.length);
+      const arGoal = await req('POST', `/teamgov/archives/${arSnap.data.id}/goal`, { goalContest: '冒烟：CCPC 网络赛', targetRank: '晋级现场赛' }, coachT);
+      check('档案目标赛事可回写队伍（目标赛事档案）', arGoal.code === 0 && arGoal.data.goal_contest === '冒烟：CCPC 网络赛', arGoal.data);
+      const arPub = await req('POST', `/teamgov/archives/${arSnap.data.id}/publish`, { archive: 1 }, coachT);
+      check('档案可归档（归档后不可再改）', arPub.code === 0 && arPub.data.status === 'archived', arPub.data);
+
+      /* ③ 六维排名（34/16/5 楼：竞赛/刷题/正确率/稳定性/出勤 + 能力评估） */
+      const rk = await req('POST', '/teamgov/ranks/compute', { note: '冒烟：第 2 批排名' }, coachT);
+      check('计算排名生成新批次并回显前五', rk.code === 0 && rk.data.teams >= 4 && rk.data.batch_no >= 2 && rk.data.top[0].rank_no === 1, rk.data && { b: rk.data.batch_no, t: rk.data.teams });
+      check('六维权重固定且合计为 1', Math.abs(Object.values(rk.data.weights).reduce((s, v) => s + v, 0) - 1) < 0.001 && Object.keys(rk.data.weights).length === 6, rk.data.weights);
+      check('同批次内名次连续不重复', rk.data.top.every((x, i) => x.rank_no === i + 1), rk.data.top.map((x) => x.rank_no));
+      const rkl = await req('GET', '/teamgov/ranks', undefined, coachT);
+      check('排名榜带六维明细与成员名单', rkl.code === 0 && rkl.data.total >= 4 && rkl.data.items.every((x) => x.parts && Object.keys(x.parts).length === 6 && Array.isArray(x.members)), rkl.data && rkl.data.items[0] && Object.keys(rkl.data.items[0].parts));
+      const rkh = await req('GET', '/teamgov/rank-history', undefined, coachT);
+      check('排名变化历史可看升降（批次序列）', rkh.code === 0 && rkh.data.batches >= 2 && rkh.data.items.length >= 3 && rkh.data.items.filter((x) => x.points.length >= 2).length >= 3,
+        rkh.data && { batches: rkh.data.batches, teams: rkh.data.items.length, multi: rkh.data.items.filter((x) => x.points.length >= 2).length });
+      const rkb = await req('GET', '/teamgov/rank-batches', undefined, coachT);
+      check('排名批次列表带权重与冠军队伍', rkb.code === 0 && rkb.data.total >= 2 && rkb.data.items.every((x) => !!x.champion), rkb.data.items.map((x) => [x.batch_no, x.champion]));
+
+      /* ④ 参赛资格（34/16 楼：按排名自动筛前 N 队，可人工调整并留痕） */
+      const q0 = await req('POST', '/teamgov/quals', { targetType: 'other', targetName: '冒烟·区域赛名额', cutoffCount: 2 }, coachT);
+      check('制定资格方案（取前 2 队）', q0.code === 0 && q0.data.cutoff_count === 2 && q0.data.batch_no >= 2, q0.data);
+      const qAuto = await req('POST', `/teamgov/quals/${q0.data.id}/auto`, { backupCount: 2 }, coachT);
+      check('自动筛选产生正选与候补', qAuto.code === 0 && qAuto.data.qualified.length === 2 && qAuto.data.backup.length === 2, qAuto.data && { q: qAuto.data.qualified.length, b: qAuto.data.backup.length });
+      const qNoReason = await req('POST', `/teamgov/quals/${q0.data.id}/adjust`, { teamId: qAuto.data.qualified[1].team_id, finalResult: 'backup' }, coachT);
+      check('人工调整名额必须写原因（40001）', qNoReason.code === 40001, qNoReason.msg);
+      const qBad = await req('POST', `/teamgov/quals/${q0.data.id}/adjust`, { teamId: qAuto.data.qualified[1].team_id, finalResult: 'maybe', reason: '冒烟' }, coachT);
+      check('资格结果取值受字典约束（40355）', qBad.code === 40355, qBad.msg);
+      const qAdj = await req('POST', `/teamgov/quals/${q0.data.id}/adjust`, { teamId: qAuto.data.qualified[1].team_id, finalResult: 'backup', reason: '冒烟：时间冲突让出名额' }, coachT);
+      check('人工调整留原因并转人工模式', qAdj.code === 0 && qAdj.data.final_result === 'backup' && qAdj.data.reason, qAdj.data);
+      const qPub = await req('POST', `/teamgov/quals/${q0.data.id}/status`, { status: 'published' }, coachT);
+      check('发布资格名单（推送队员站内信）', qPub.code === 0 && qPub.data.status === 'published' && !!qPub.data.published_at, qPub.data);
+      const qDet = await req('GET', `/teamgov/quals/${q0.data.id}`, undefined, coachT);
+      check('资格详情含每队名次/自动判定/最终判定', qDet.code === 0 && qDet.data.items.length >= 4 && qDet.data.items.every((x) => x.rank_no >= 1 && !!x.auto_result), qDet.data && qDet.data.total);
+      const qLock = await req('POST', `/teamgov/quals/${q0.data.id}/status`, { status: 'locked' }, coachT);
+      check('资格名单可锁定', qLock.code === 0 && qLock.data.status === 'locked', qLock.data);
+      check('锁定后不能再人工调整（40354）', (await req('POST', `/teamgov/quals/${q0.data.id}/adjust`, { teamId: qAuto.data.qualified[0].team_id, finalResult: 'backup', reason: '冒烟：锁定后改' }, coachT)).code === 40354);
+      const qList = await req('GET', '/teamgov/quals', undefined, coachT);
+      check('资格列表统计正选/候补人数', qList.code === 0 && qList.data.total >= 1 && qList.data.items.every((x) => x.qualified >= 0 && x.backup >= 0), qList.data && qList.data.items.map((x) => [x.qualified, x.backup]));
+
+      /* ⑤ 多套备选方案与推荐理由（18/8/45/15/19/6 楼：推荐不强制，可人工调整） */
+      /* 先保证不在队的会员有人已复核评估，否则 plans 会因候选池不足 3 人报 40359 */
+      const tAll3 = await req('GET', '/teams?size=100', undefined, coachT);
+      const busy3 = new Set();
+      (tAll3.data.list || []).forEach((t) => (t.members || []).filter((m) => m.status === 'active').forEach((m) => busy3.add(m.member_id)));
+      const mem3 = await req('GET', '/members?size=200', undefined, admin);
+      const free3 = (mem3.data.list || []).filter((m) => !busy3.has(m.id) && ['active', 'probation'].includes(m.member_status)).map((m) => m.id).slice(0, 3);
+      if (free3.length === 3) {
+        await req('POST', '/teamgov/evals/compute', { memberIds: free3 }, coachT);
+        const drafts = await req('GET', '/teamgov/evals?status=draft&size=100', undefined, coachT);
+        for (const e of (drafts.data.list || []).filter((x) => free3.includes(x.member_id))) {
+          await req('POST', `/teamgov/evals/${e.id}/review`, { pass: true, note: '冒烟：为方案池补复核' }, coachT);
+        }
+      }
+      const pl = await req('GET', '/teamgov/plans', undefined, coachT);
+      check('组队方案接口一次给多套备选（含覆盖/盲区/推荐理由）',
+        pl.code === 0 && pl.data.plans >= 1 && pl.data.items.every((x) => x.members.length === 3 && x.blind_gap !== undefined && x.reasons.length === 3), pl.data && { plans: pl.data.plans, pool: pl.data.pool_size });
+      const rc = await req('GET', '/teamgov/recommendations', undefined, coachT);
+      check('推荐列表按方案分组并带互补理由',
+        rc.code === 0 && rc.data.items.every((x) => x.members.every((m) => Array.isArray(m.reasons))), rc.data && { total: rc.data.total, plans: rc.data.plans });
+
+      /* ⑥ 越权与字典/迁移自检 */
+      check('会员不能计算排名（403，team:rank）', (await req('POST', '/teamgov/ranks/compute', {}, memberT)).__status === 403);
+      check('会员不能新建能力模型（403，team:update）', (await req('POST', '/teamgov/eval-models', { name: '冒烟越权模型' }, memberT)).__status === 403);
+      check('观察员只读组队概览', (await req('GET', '/teamgov/overview', undefined, await login('observer', '123456'))).code === 0);
+      check('观察员不能发起调整单（403）', (await req('POST', '/teamgov/changes', { teamId: tg0.team_id, reason: '冒烟：观察员试试' }, await login('observer', '123456'))).__status === 403);
+      const dict2 = await req('GET', '/meta/dicts', undefined, coachT);
+      check('16 组 team 域字典已注册',
+        ['team_type', 'team_eval_source', 'team_eval_status', 'team_eval_rating', 'team_profile_visibility', 'team_captain_mode',
+          'team_apply_status', 'team_confirm_status', 'team_change_type', 'team_change_status', 'team_archive_status',
+          'team_qual_target', 'team_qual_result', 'team_qual_status', 'team_member_source', 'team_recommend_status'].every((k) => dict2.data[k]),
+        Object.keys(dict2.data).length);
+      check('字典总数达 122 组', Object.keys(dict2.data).length >= 122, Object.keys(dict2.data).length);
+      const hz2 = await req('GET', '/health', undefined, admin);
+      check('迁移 009 后表数量达 130（117→128 业务表 + 2 元表）', Number(hz2.data.tables) >= 130, hz2.data.tables);
+      const rt2 = await req('GET', '/meta/routes', undefined, admin);
+      const tgRt = rt2.data.filter((x) => /^\/api\/teamgov\//.test(x.path));
+      check('teamgov 路由已挂载（49 条）', tgRt.length >= 48, tgRt.length);
+    }
   } catch (e) {
     fail += 1; failures.push('EXCEPTION: ' + e.message + '\n' + (e.stack || '').split('\n')[1]);
     console.error('[smoke] 执行异常', e);

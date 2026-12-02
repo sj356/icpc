@@ -208,6 +208,30 @@ async function runRole(role) {
   const leak = (FORBID[role] || []).filter((x) => has(x));
   check(`${role} 越权入口隐藏（${(FORBID[role] || []).length} 项）`, leak.length === 0, 'leak: ' + leak.join(','));
   check(`${role} 费用台账 Tab 显隐正确`, seen.some((s) => s.includes('费用台账')) === api.can('camp:fee'), seen.join('|'));
+
+  /* ---------------------------------------------------------------- 主题 8：组队治理台 #/teamgov */
+  const tviews = await import(`file:///${FJ}/views/teamgov.js`);
+  check(`${role} 视图模块已导出 teamgov`, typeof tviews.default.teamgov === 'function');
+  const troot = await tviews.default.teamgov({});
+  await new Promise((r) => setTimeout(r, 600));
+  const tTabs = (troot.querySelector('.tabs') || { children: [] }).children.filter((c) => c.tagName === 'BUTTON');
+  check(`${role} 组队治理台 7 个 Tab`, tTabs.length === 7, tTabs.map((x) => x.textContent).join('|'));
+  const tPresent = new Set();
+  for (const b of tTabs) {
+    errs.length = 0;
+    b.fire('click');
+    await new Promise((r) => setTimeout(r, 600));
+    const txt = allText(troot);
+    buttonsOf(troot).forEach((x) => tPresent.add(x.textContent));
+    const bad = /加载失败：/.exec(txt);
+    if (process.env.UIVERBOSE) console.log(`  · [teamgov] ${b.textContent} 按钮[${buttonsOf(troot).length}]：` + buttonsOf(troot).slice(0, 10).map((x) => x.textContent).join(' | '));
+    check(`${role} 组队治理 Tab「${b.textContent}」渲染无接口/字段错误`, !bad && !errs.length, bad ? bad[0] + txt.slice(txt.indexOf(bad[0]), txt.indexOf(bad[0]) + 120) : errs[0]);
+  }
+  const tHas = (kw) => [...tPresent].some((t) => t.includes(kw));
+  check(`${role} 组队治理写入口随权限显隐（team:update）`, tHas('生成评估') === api.can('team:update'), `生成评估=${tHas('生成评估')} can=${api.can('team:update')}`);
+  check(`${role} 组队申请入口随权限显隐（team:apply）`, tHas('发起组队') === api.can('team:apply'), `发起组队=${tHas('发起组队')} can=${api.can('team:apply')}`);
+  check(`${role} 排名/资格入口随权限显隐（team:rank）`, tHas('计算排名') === api.can('team:rank'), `计算排名=${tHas('计算排名')} can=${api.can('team:rank')}`);
+
   check(`${role} 全程无未捕获异常`, errs.length === 0, errs[0]);
   process.off('unhandledRejection', onErr);
   globalThis.fetch = orig;

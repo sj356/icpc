@@ -331,6 +331,37 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 
 ---
 
+### 4.11 主题讨论 8「组队管理」· 7 条需求收敛为 8 项功能 + 1 个只读边界视图
+
+需求取自主题讨论 8：老师 09-29 给出 **FR-TEAM-001 能力评估 / 002 组队建议 / 003 队伍组建 / 004 队伍档案 / 005 组队训练管理 / 006 队伍调整 / 007 队伍排名**，38 条回复（第 37~1 楼）逐条讨论「可添加、可改名、可细化流程、可剔除或暂缓」。收敛结论是：**001 改名并固定模型、002 只留「能力互补」、005 整体剔除只留只读边界、004 改名「队伍档案管理」、006 改名「队伍动态调整审批」、007 改名「队伍积分与排名管理」并把资格筛选并进来**。落点是 `009_team.sql`（11 表 + 17 列 + 18 索引）、`teamgov.js`（1561 行 / 53 条 `/api/teamgov/*`）、前端 `#/teamgov` 7 个页签。**楼号逐条溯源写在 `009_team.sql` 文件头**，本表只摘关键出处。
+
+| # | 功能 | 讨论区出处 | 数据表 / 字段 | 关键接口 | 页签 |
+| --- | --- | --- | --- | --- | --- |
+| ① | 个人能力评估与能力模型（001 改名） | 34/21/19/16 楼（五维与权重固定成可配置模型）；37/36/27/25/19/13/8 楼（要历史版本与成长趋势） | `team_eval_model`（`dims` JSON 五维：algo .25 / code .2 / debug .15 / topic .2 / contest .2，`enabled` 同学期互斥）+ `team_eval`（`version_no / auto_score / manual_score / final_score / rating / strong_points / weak_points / objective`） | `GET/POST /teamgov/eval-models`、`PATCH /teamgov/eval-models/:mid/enabled`、`GET/POST /teamgov/evals`、`GET /teamgov/evals/:eid`、`GET /teamgov/evals/:mid/history`、`GET /teamgov/eval-matrix`、`GET /teamgov/eval-report/:mid` | ② 能力评估 |
+| ② | 客观数据 + 人工补录双轨 | 26/13/19 楼（训练、模拟赛、校赛客观算，允许教练与本人修正） | `team_eval.auto_score / manual_score / final_score`、`source` 走 `team_eval_source` | `POST /teamgov/evals/compute`（批量按权重算）、`POST /teamgov/evals/:eid/review`（人工复核，打回需原因 40297）、`POST /teamgov/evals/:eid/archive`（已存档不可再复核 40296） | ② 能力评估 |
+| ③ | 队员个人信息维护 | 33 楼新增诉求；15/9 楼（意向分工、可参训时段） | `team_profile`（`grade / major / intent_role / time_slots / strengths / weaknesses / goal / mobile / privacy`），`privacy` 走 `team_profile_visibility` | `GET /teamgov/profiles`、`GET/PUT /teamgov/profile/:mid`（非本人维护 40301，手机号格式 40304，可见范围外 40300） | ③ 队员信息 |
+| ④ | 能力互补组队建议（002 只留互补） | 34/18/8/4 楼（多套备选、覆盖率、剩余盲区、逐维理由）；性格/默契/AI 见本节末尾暂缓 | ALTER `team_recommend`（`plan_no / coverage / blind_gap / dim_scores / manual_adjusted / adjust_reason / status`） | `GET /teamgov/plans`（候选池不足 3 人 40359）、`POST /teamgov/plans/save`、`GET /teamgov/recommendations`、`POST /teamgov/recommendations/:rid/adjust`、`GET /teamgov/captain-candidates` | ⑦ 排名与资格 |
+| ⑤ | 组队申请全流程（003） | 15/36/33/9/2 楼（学员发起、按个人赛排行推选队长、人数上限、锁定、生成编号）；33/9/10 楼（被邀请人本人确认） | `team_apply`（`code / captain_mode / apply_id / confirm_deadline / accepted`）+ `team_apply_confirm`（`uq_teamapplyconfirm`，拒绝值 `declined`）+ ALTER `team_team`（`apply_id / locked / locked_at`）+ ALTER `team_member`（`source / apply_id / skill_tags`） | `GET/POST /teamgov/applies`、`GET /teamgov/applies/:aid`、`POST /teamgov/applies/:aid/confirm`（非本人 40319、婉拒需原因 40320）、`POST /teamgov/applies/:aid/review`（至少 2 人确认 40323）、`POST /teamgov/applies/:aid/withdraw`（已建队 40324）、`POST /teamgov/applies/expire-check` | ④ 组队申请 |
+| ⑥ | 队伍档案管理（004 改名） | 34/27/11/10 楼（成员构成、训练记录、竞赛成绩、目标赛事、全周期留存） | `team_archive`（`version_no / snapshot_date / members / train / contest / rank / goal_contest / target_rank / status`，同队单版本 `uq_teamarchive`） | `GET /teamgov/archives`、`GET /teamgov/archives/:id`、`GET /teamgov/archives/:id/compare`（无更早档案 40347）、`POST /teamgov/archives/snapshot`、`POST /teamgov/archives/:id/goal`、`POST /teamgov/archives/:id/publish`（已归档不可变 40348） | ⑥ 队伍档案 |
+| ⑦ | 队伍动态调整审批（006 改名） | 34/27/16/12 楼（换人/退队/拆分/重组/换队长走队长一审 + 管理员二审，杜绝私自换队，全程留痕） | `team_change`（`change_no / change_type / reason / before / after / captain_ok / admin_ok / status`，`uq_teamchange`） | `GET/POST /teamgov/changes`、`GET /teamgov/changes/:cid`、`GET /teamgov/changes/:cid/diff`、`POST /teamgov/changes/:cid/step`（一审需队长 40341、无二审权 40342、需先一审 40343）、`POST /teamgov/changes/:cid/execute`（未过审 40345、已执行 40344）、`GET /teamgov/change-history` | ⑤ 调整审批 |
+| ⑧ | 队伍积分与排名管理（007 改名）+ 参赛资格 | 34/27/16/5 楼（综合得分、竞赛、刷题、正确率、稳定性、出勤 + 排名变化历史；按排名筛资格可人工微调并写原因） | `team_rank_batch`（`batch_no / weights` 六维 contest .3 / solved .2 / accuracy .15 / attendance .15 / stability .1 / eval .1）+ `team_rank`（`rank_no / score_total / parts / delta`）+ `team_qual` + `team_qual_item`（`auto_result / final_result / adjust_reason`） | `POST /teamgov/ranks/compute`、`GET /teamgov/ranks`、`GET /teamgov/rank-batches`、`GET /teamgov/rank-history`、`GET/POST /teamgov/quals`、`GET /teamgov/quals/:qid`、`POST /teamgov/quals/:qid/auto`、`POST /teamgov/quals/:qid/adjust`、`POST /teamgov/quals/:qid/status`（已锁定 40354） | ⑦ 排名与资格 |
+| — | FR-TEAM-005 只读边界视图（剔除） | 14 楼（剔除与集训子系统重复的训练、比赛功能，保证子系统职责独立）；22/21 楼（首要问题是边界划分） | **不建表**；复用 `trn_task / trn_checkin / trn_review / camp_* / ms_* / ct_result / ms_result`，按 `team_id` 归属聚合 | `GET /teamgov/boundary`（每队训练任务、集训任务、竞赛成绩、模拟卷计数）、沿用 `GET /api/teams/:id/training` | ① 概览与边界 |
+
+**这一期的设计取舍**
+
+- **模型权重必须锁死**：五维权重合计不等于 1 直接 **40292**，维度重复 **40293**，纯人工分非法 **40294/40295**。启用新模型时把同学期或 `term IS NULL` 的其它模型置 `enabled=0`——初版用 `WHERE term_code IS ?`，`term=null` 时匹配不到其它行，出现两个「启用中」模型，已改为「term 有值关同学期或通用；term 为空关全部其它」。
+- **客观分与人工分分开存**：`auto_score` 由训练、模拟赛、校赛客观数据算，`manual_score` 由教练复核写入，`final_score` 才进排名。这样「为什么这个人分高」能拆开解释，也避免复核把客观口径覆盖掉。
+- **005 一行训练数据都不重复存**：边界视图只按 `team_id` 聚合已有表；`/teamgov/boundary` 里模拟卷要走 `qb_mock_paper.task_id → trn_task.team_id`（`qb_mock_paper` 没有 `team_id`，初版直接 join 报 `no such column`）。
+- **人数与锁定是硬约束**：队员确认后人数超上限 **40313**、不足 3 人未声明 **40314**、分工非法 **40315**、审核通过即生成队伍编号并 `locked=1`（**36 楼「锁定队伍信息」**）；撤回已建队申请 **40324**、已终结 **40325**。
+- **调整单必须两级都过才能执行**：`draft → captain_ok → approved → executed`，一审需队长 **40341**、二审需 `team:approve` **40342**、跳级 **40343**；执行时同步改 `team_member` 与 `team_team.captain_member_id`，前后名单写进 diff（`before / after / out / in / kept`）。
+- **排名口径全仓只有一套**：六维权重写在 `team_rank_batch.weights` 里随批次固化，页面提示与 README 同源；`ranks/compute` 取 `status IN ('active','forming','confirmed')`——初版只取前两个，seed 里 `confirmed` 的队伍全部落榜，榜单只剩 2 队，资格名单随之失真。
+- **学期口径以教学运行学期为准**：`teamgov` 的 `termOf()` 先取 `trn_plan.status='running'` 的 `term_code`（`2026-2027秋季学期`），取不到才回退 `currentTerm()`（`2026-2027年度`）。两套学期码并存是历史事实，但治理域必须跟训练域对齐，否则评估、档案、排名全查不到种子数据。
+- **权限面新增 6 个点**：`team:read / create / update / approve / rank / apply`；`vice_president` 得 `update/approve/rank`，`captain` 得 `apply/approve`，`member` 得 `apply`，`observer` 补 `team:read`（否则侧栏进得来、页签全 403）。学员只能自助发起申请与调整单，审核与排名在教练/主席侧。
+
+**本期暂缓与剔除（讨论区共识）**：性格匹配（MBTI）与协作默契度（30/29/26/21/11/17/16/6/5/9/44/24 楼点名，34 楼建议列为暂缓；MBTI 数据仍在模块 10，不参与一期打分）、AI 复杂算法自动推荐（同段楼号，只做可解释的互补度打分）、自动抓取外校榜单与 OJ 数据（与主题 7 的 33/50 楼同口径，一律不抓）、FR-TEAM-005 的训练/模拟赛/签到/复盘实体功能（14 楼明确剔除，改只读边界视图）、队伍即时聊天与文件柜（讨论区未形成共识，站内信替代）。以上清单在 `GET /api/teamgov/defer` 与 `#/teamgov` 概览页「讨论区明确不做 / 暂缓」卡片同源展示。
+
+---
+
 ## 5. 接口约定
 
 ### 响应体
@@ -485,6 +516,48 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 | 40286 | 每组人数需在 2-6 之间 | 40287 | 本营已生成分组，重新生成会解散原组，需 `force=1` |
 | 40288 | 该日日报已生成 / 已发布，重复操作需 `force=1`（msg 区分草稿与已发布） | 40289 | 没有符合条件的记录可导出（费用台账与留校导出共用） |
 | 40290 | 日报日期格式应为 YYYY-MM-DD | | |
+
+### 组队治理域业务错误码（40291~40360，主题讨论 8 新增）
+
+接主题 7 的 40290 继续排，**不与前六个域复用**。`teamgov.js` 实测 **69 个码，40292~40360 连续，40291 为段起点预留空号**。同类约束合并同码：「人数上限」统一 **40313**（发起邀请与审核确认共用）、「人数不足 / 名单超限」按动作分 40314 / 40335、「原因必填」分为打回 40297、婉拒 40320、驳回 40322（三处文案与前端提示一一对应，便于按场景定位）。
+
+| 码 | 含义 | 码 | 含义 |
+| --- | --- | --- | --- |
+| 40292 | 维度权重合计必须为 1（msg 带当前合计） | 40293 | 维度代码重复 |
+| 40294 | 纯人工录入时维度分不能为负 | 40295 | 纯人工录入至少要给一个维度分 |
+| 40296 | 评估已存档，不能再复核（存档即固化组队依据） | 40297 | 打回必须写明原因 |
+| 40298 | 维度不在启用模型内 | 40299 | 该队员本学期还没有已复核的评估记录 |
+| 40300 | 该队员的个人信息对你不可见（可见范围拦截） | 40301 | 只能维护本人的个人信息（管理员可代录） |
+| 40302 | 意向分工取值非法 | 40303 | 可见范围取值非法 |
+| 40304 | 手机号格式不正确 | 40305 | 该队员本学期还没有个人信息（`overwrite=0` 时） |
+| 40306 | 队名与已有队伍重复 | 40307 | 当前账号没有关联会员，无法发起组队申请 |
+| 40308 | 你已在队伍中，换队请走队伍调整审批单 | 40309 | 已有待处理的组队申请，请先撤回 |
+| 40310 | 队长产生方式非法 | 40311 | 邀请既有队长时需给出队长 |
+| 40312 | 队长候选人不存在 | 40313 | 人数超过 3 人上限（邀请与确认共用） |
+| 40314 | 队员不足 3 人，需补邀请或传 `allowIncomplete=1` | 40315 | 分工取值非法 |
+| 40316 | 邀请确认截止时间必须晚于当前时间 | 40317 | 该申请已不在邀请阶段 |
+| 40318 | 你没有收到该申请的邀请 | 40319 | 只能本人确认入队 |
+| 40320 | 拒绝邀请必须写明原因 | 40321 | 尚未达到确认条件，不能审核 |
+| 40322 | 驳回必须填写原因 | 40323 | 至少 2 人已确认才能建队（msg 带当前人数） |
+| 40324 | 已建队，只能通过队伍调整处理 | 40325 | 该申请已终结 |
+| 40326 | 只有发起人可以撤回 | 40327 | 调整类型非法 |
+| 40328 | 该队伍没有在队成员，无法发起调整 | 40329 | 要退队的队员不在本队 |
+| 40330 | 请指定本队成员为新队长 | 40331 | 拆分需给出新队伍名称 |
+| 40332 | 拆分需给出带走 1~2 名成员 | 40333 | 该调整类型需要给出调整后名单 `toMemberIds` |
+| 40334 | 调整后名单有重复队员 | 40335 | 调整后最多 3 人 |
+| 40336 | 队员不存在 | 40337 | 队员已属其它队伍 |
+| 40338 | 调整后队伍不能为空，请直接解散 | 40339 | 该调整单已走完两级审核 |
+| 40340 | 调整单当前状态不允许一审 | 40341 | 队长一审需要本队队长或管理员身份 |
+| 40342 | 无二审（管理员）权限 | 40343 | 需先通过队长一审才能二签 |
+| 40344 | 调整单已执行 | 40345 | 调整单未通过两级审核，不能执行 |
+| 40346 | 队伍没有在队成员，无法归档 | 40347 | 没有更早的档案可供对比 |
+| 40348 | 已归档的档案不能再变更 | 40349 | 本学期没有在册队伍，无法计算排名 |
+| 40350 | 参赛对象类型非法 | 40351 | 请先计算队伍排名再制定资格方案 |
+| 40352 | 取前 N 队至少为 1 | 40353 | 关联赛事不存在 |
+| 40354 | 资格方案已锁定，不能再修改 | 40355 | 资格结果取值非法 |
+| 40356 | 该队伍不在本资格名单内 | 40357 | 状态取值非法 |
+| 40358 | 名单为空，先执行自动筛选 | 40359 | 可组队候选人不足 3 人（msg 带当前池大小） |
+| 40360 | 一套方案必须是 3 人 | | |
 
 > 越权类仍走统一的 HTTP 403 + **403**（如 `ms:manage` / `camp:update` / `camp:notice` 不足）；参数缺失走 **40001**，字典码非法走 `dict.validate` 的统一码。
 
@@ -1093,6 +1166,61 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 
 > 说明：同学交接信息里提到的 `prescan` 产物在本仓库并不存在（全仓按文件名检索无命中），因此本轮不声称做过该项，派生一致性以上表四项为准。仓库交付体量以 `git count-objects -vH` 与本机文件统计为准，不沿用外部机器的历史数字。
 
+### 11.23 本轮测试环境（主题讨论 8「组队管理」批次）
+
+| 项 | 实测值 |
+| --- | --- |
+| 运行环境 | Windows 11 本机（PowerShell 7）+ Node **v22.23.2** + `node:sqlite` |
+| 冒烟库 | `backend/data/smoke.db`（每次运行重建，端口 5199） |
+| 前端验收库 | 同上 `smoke.db`（`test/uismoke.js` 起 5299 服务，用同一份库，先跑冒烟再跑验收） |
+| 演示库 | `backend/data/icpc.db`（`node src/seed/seed.js --force` 清空重灌，含 22.20 段 9 类组队演示数据） |
+| 命令 | `node test/smoke.js`、`node test/uismoke.js all`、`node test/dump-routes.js`、`node test/mysql-ddl.js` |
+
+### 11.24 全量冒烟：52 段 1132 项全绿（本批修 9 类缺陷）
+
+`node test/smoke.js` 实测 **1132 通过 / 0 失败**（v1.6 为 1040，本批净增 **92 项**，即新增 [51]「能力评估 / 信息 / 申请 / 调整 / 档案」与 [52]「排名 / 资格 / 计划 / 退场清单」两段）。数据库在启动时重建，`/api/health` 报 `tables=130`。
+
+本批抓出并修掉的 9 类真实缺陷（全部是「接口能跑、数据不对」的类型）：
+
+| # | 现象 | 根因 | 修法 |
+| --- | --- | --- | --- |
+| D-1 | `db.insert` 报 `table team_rank has no column named updated_by` | 三张新表初版漏 `updated_by / updated_at / is_deleted`（`team_rank`、`team_qual_item` 连审计列都没有） | 补齐 DDL；演示库因表已存在，按 009 文件切 `CREATE TABLE` 段重建三表 |
+| D-2 | `/teamgov/boundary` 报 `no such column: mp.team_id` | `qb_mock_paper` 只有 `task_id`，没有 `team_id` | 改为 `JOIN trn_task tk ON tk.id=mp.task_id ... tk.team_id=?` |
+| D-3 | `/teamgov/profiles` 报 `object is not iterable` | `Object.fromEntries(items.reduce(...))` 的返回值不是键值对数组 | 直接返回 `items.reduce(...)` |
+| D-4 | 同一学期出现两个 `enabled=1` 的能力模型 | `WHERE term_code IS ?` 在 `term=null` 时匹配不到任何行 | term 有值关同学期或 `term IS NULL`；term 为空关全部其它；POST 与 PATCH 同改 |
+| D-5 | 评估 / 档案 / 排名查不到种子数据 | `teamgov` 用 `currentTerm()`（`2026-2027年度`），seed 用 `2026-2027秋季学期` | 新增 `teachingTerm()`：取 `trn_plan.status='running'` 的 `term_code`，取不到才回退 `currentTerm()`；seed 不动（改 seed 会回归 3 项） |
+| D-6 | 排名榜只剩 2 队，资格名单随之失真 | `ranks/compute` 只取 `status IN ('active','forming')`，seed 队伍是 `confirmed` | 扩为 `('active','forming','confirmed')` |
+| D-7 | 冒烟发起组队申请撞 40309 / 40308 | 种子已有 2 条在流程申请、候选人已在队 | 冒烟内实时算差集：`/teams` 的 active 成员 ∪ `/teamgov/applies` 的申请人，取不在其中的会员 |
+| D-8 | `/teamgov/plans` 报 40359 候选不足 3 人 | 空闲会员没有已复核评估 | 调 `plans` 前对 3 名空闲会员 `evals/compute` + `review` |
+| D-9 | 换队长用例没触发 40330（新队长非本队） | 测试数据 `newCaptainId: 3` 恰好是本队成员 | 改 `99999999`；同时给 `observer` 补 `team:read`（否则侧栏可见、接口全 403） |
+
+前四项属「表结构与代码互不认账」，中间三项属「口径不一致」，后两项属「测试数据假设错误」——都不是靠重跑能过的，必须改代码或改数据。
+
+### 11.25 前端渲染验收（`test/uismoke.js`，5 身份 181 项）
+
+同一套零依赖 DOM 垫片起真实服务，登录后分别渲染 `#/teamgov` 并逐页签点击，断言①无「加载失败」②无未捕获异常③按钮级权限显隐：
+
+| 身份 | 可见写入口 | 组队治理台积累通过项 | 结论 |
+| --- | --- | --- | --- |
+| coach | `team:update` + `team:rank` + `team:apply/approve` | 38 | 通过 |
+| vice_president | `team:update/approve/rank` | 38 | 通过 |
+| director | `team:read` 为主（无 update） | 38 | 通过 |
+| member | `team:apply` | 37（「生成评估」隐藏） | 通过 |
+| observer | 仅 `team:read` | 30（写入口全隐） | 通过 |
+
+合计 **181 项全绿**（v1.6 的 121 项 + 本批 60 项）。三个写入口的断言直接对齐权限矩阵：`生成评估 === team:update`、`发起组队 === team:apply`、`计算排名 === team:rank`，因此 member 看不到评估按钮、observer 只剩只读页签都是正确结果。
+
+### 11.26 派生一致性检查（本批）
+
+| 检查 | 命令 | 实测结果 |
+| --- | --- | --- |
+| 接口清单 | `node test/dump-routes.js` | `data/routes.txt` **608 条**（v1.6 为 555，本批 +53，全部是 `/api/teamgov/*`），重复 0 |
+| MySQL DDL | `node test/mysql-ddl.js` | **128 张表 / 110 条索引**，`TEXT DEFAULT 0` 为 0、括号不配对 0、`AUTO_INCREMENT 129 / PRIMARY KEY 129` |
+| 运行库体量 | `/api/health` + `sqlite_master` | 业务表 **128**、含迁移表共 **130**、索引 **110**、模块 **27**、字典 **122 组** |
+| 功能差集 | 8 项功能 + 1 个边界视图 × 五方（表 / 路由 / 页签 / 校验 / 断言） | 差集 **0**；FR-TEAM-005 按 14 楼意见降级为只读边界视图，不建训练表 |
+| 权限与错误码 | `src/core/auth.js` / `src/modules/teamgov.js` | 权限点 **64 个（含 13 个通配）**、角色 8 个；teamgov 错误码 **69 个**（40292~40360，40291 预留） |
+| 全仓语法 | 逐文件 `node --check`（前端 ESM 复制为 `.mjs`） | 全部通过（本批新增 `frontend/js/views/teamgov.js` 541 行） |
+
 ---
 
 ## 12. 修改更新记录（按功能板块）
@@ -1113,8 +1241,9 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 
 | **v1.5** | **2026-12-01（次日）** | **主题讨论 6「非 XCPC 比赛报名管理」41 条回复 + 老师需求表 FR-NXC-001~006** | **老师给的 6 条 FR 不按比赛名字拆功能，改造成「一套通用报名 + 每份赛事配置」并落成 10 项**：新增 `007_nxc.sql`（6 表 + 17 列 + 9 索引）、`core/regflow.js` 公共报名流、`contestnxc.js` 模块 **33 条接口**、字典 **9 组 / 24 项**、新增 `ct:form / ct:trip / ct:notice` 三个权限点、错误码 **40208~40232**、业务规则 **45~54**、`seed.js` 20.16 段演示数据（蓝桥杯改造成配置化示范赛，新增天梯赛 / 码蹄杯）、冒烟 **[48] 段 109 处断言**、前端 `nxcgov.js`（`#/nxcgov` 10 页签）；**报名与审核没有新开第二套入口**——`POST /contests/:id/register` 与 `approve` 改为调用 `regflow`；另修 9 项缺陷（见 11.16），其中 2 项高危：**事务嵌套导致撤回报名 500**、**赛事详情/报名列表透传裸 `form_data` 导致身份证号明文外泄** | **450 / 95 / 33 / 780** | **冒烟 48 段 780 通过 / 0 失败（670 → 780）；本批专项探针 76 项全绿（首跑 58/15）；jsdom 双身份点完 10 页签 0 错误；`routes.txt` 450 条、`schema-mysql.sql` 95 表 / 55 索引、`/api/health` 97 表、字典 82 组，四项机器产物与文档逐项核对** |
 | **v1.6** | **2026-12-02** | **主题讨论 7「暑假集训管理」51 条回复 + 老师功能表 FR-SUM-001~008** | **8 条 FR 展开为 21 项，分两个域落地**：`008_summer.sql`（**22 张新表 = `ms_` 9 + `camp_` 13，另 11 条 ALTER 增列、41 条索引**）、`msleague.js`（**1311 行 / 48 条接口**）、`campops.js`（**1617 行 / 129 条 camp 域接口**）、字典新增 **24 组**、错误码 **40233~40290（实测 51 个，7 个预留）**、`seed.js` 1780 行起 ms 域 + 2011 行起每日一报、冒烟 **[49]/[50] 两段**、前端 `summergov.js`（**1636 行 / `#/summergov` 18 页签 + 营期→系列→场次三级选择器**）；**成绩导入不新开第二套录入入口**（人工 + CSV 双模式同写 `ms_result`，批次可回滚），**补题不另建题单表**（`ms_makeup` 是 `ms_solve` 的投影）；本轮修 **11 类缺陷**（见 11.20），其中影响数据正确性最大的四项：日期假值能落库、CSV 导入清空题目标题导致补题同步错题本永久失效、`hhmm()` 吃 ISO 串把外出时间污染成 `"2026-"`、MySQL DDL 生成器吞掉行注释后的整列；**另补齐 ③ 报名截止催办这一处真实功能差集**（新接口 + 10 项断言） | **555 / 117 / 34 / 1040** | **冒烟 50 段 1040 通过 / 0 失败（接手 867/9 且末尾崩溃 → 1030/0 → 1040/0）；`test/uismoke.js` 零依赖垫片起真实服务，5 身份 121 项全绿；`routes.txt` 555 条、`schema-mysql.sql` 117 表 / 2033 列 / 96 索引且逐表列数与运行库 0 处不符；21 项功能按「表 / 路由 / 页签 / 校验 / 断言」五方核对差集为 0；全仓 63 个 JS 文件 `node --check` 全通过** |
+| **v1.7** | **2026-12-02（当日）** | **主题讨论 8「组队管理」38 条回复 + 老师功能表 FR-TEAM-001~007** | **7 条 FR 收敛为 8 项功能 + 1 个只读边界视图**：`009_team.sql`（**11 张新表 + 17 列 ALTER + 18 条索引**）、`teamgov.js`（**1561 行 / 53 条接口**）、字典新增 **16 组**（106 → 122）、权限点新增 `team:read/create/update/approve/rank/apply` 并给 `observer` 补 `team:read`、错误码 **40291~40360（实测 69 个，40291 预留）**、`seed.js` 22.20 段 9 类演示数据（评估模型 1 / 评估 17 / 信息 17 / 申请 2 + 确认 5 / 调整 3 / 档案 2 / 排名批次 1 + 排名 7 / 资格 1 + 名单 7）、冒烟 **[51]/[52] 两段净增 92 项**、前端 `teamgov.js`（**541 行 / `#/teamgov` 7 页签**）并注册菜单「组队治理台」；**按 14 楼意见剔除 FR-TEAM-005**（训练/模拟赛/签到全部复用 `trn_`/`camp_`/`ms_`，只留 `/teamgov/boundary` 只读聚合），**性格匹配 / 默契度 / AI 推荐暂缓二期**；本轮修 **9 类缺陷**（见 11.24），其中 D-5 学期口径错位（`2026-2027年度` vs `2026-2027秋季学期`）会让评估/档案/排名全部查空、D-6 队伍状态漏 `confirmed` 会让排名榜只剩 2 队 | **608 / 128 / 35 / 1132** | **冒烟 52 段 1132 通过 / 0 失败（1040 → 1132）；`uismoke.js` 5 身份 181 项全绿（38/38/38/37/30）；`routes.txt` 608 条（teamgov 53）、`schema-mysql.sql` 128 表 / 110 索引、`/api/health` 130 表、字典 122 组、模块 27 个；8 项功能 + 1 边界视图按五方核对差集 0；全仓 JS `node --check` 全通过** |
 
-### 12.2 功能板块明细（主题 4 集训 15 项 + 主题 5 赛事 11 项 + v1.4.1 复检批次 + 主题 6 非 XCPC 报名 10 项 + 主题 7 暑假集训 21 项）
+### 12.2 功能板块明细（主题 4 集训 15 项 + 主题 5 赛事 11 项 + v1.4.1 复检批次 + 主题 6 非 XCPC 报名 10 项 + 主题 7 暑假集训 21 项 + 主题 8 组队治理 8 项 + 1 边界视图）
 
 #### 板块 A｜功能② 考勤归集与签到码（`campgov.js`）
 
@@ -1347,6 +1476,25 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 - 涉及文件：`frontend/js/views/summergov.js`（新建）、`frontend/js/main.js`。
 - 验证：`test/uismoke.js` 五身份 121 项全绿（见 11.21）；过程中修掉 D-11（observer 无 `camp:read` 整页报错）与催办按钮入口缺失。
 
+#### 板块 AC｜主题 8 组队治理后端 8 项（`009_team.sql` + `teamgov.js` + `dict.js` + `auth.js` + `app.js`）
+
+- 交付内容：`team_eval_model`（五维固定权重、同学期互斥）、`team_eval`（版本化 + 客观/人工/最终三段分 + 评级 + 强弱项）、`team_profile`（年级/专业/意向分工/可训时段/优势短板/目标/手机号/可见范围）、`team_apply` + `team_apply_confirm`（发起→邀请→本人确认→审核→建队锁号）、`team_change`（换人/退队/补位/拆分/重组/换队长，两级审批 + diff 留痕）、`team_archive`（学期快照 + 版本对比 + 目标赛事回写）、`team_rank_batch` + `team_rank`（六维加权 + 升降）、`team_qual` + `team_qual_item`（按排名自动筛 + 人工调整 + 发布/锁定）。
+- 涉及文件：`backend/src/migrations/009_team.sql`（新建，296 行）、`backend/src/modules/teamgov.js`（新建，1561 行）、`backend/src/core/dict.js`（+16 组）、`backend/src/core/auth.js`（6 个权限点 + observer 补 `team:read`）、`backend/src/app.js`（modules 26 → 27）。
+- 接口与字段：53 条 `/api/teamgov/*`（overview / defer / boundary / eval-models / evals / eval-matrix / eval-report / profiles / profile / applies / changes / archives / ranks / rank-batches / rank-history / quals / plans / recommendations / captain-candidates / change-history）；ALTER 3 表 17 列；错误码 40292~40360；字典 16 组（`team_confirm_status` 的拒绝值是 `declined` 不是 `refused`）。
+- 验证：冒烟 [51]/[52] 两段（净增 92 项）覆盖评估模型权重校验、双轨复核、档案版本对比、申请确认与审核、调整两级审批与执行、排名升降、资格自动筛选与人工调整；9 类缺陷台账见 11.24。
+
+#### 板块 AD｜主题 8 演示数据与冒烟（`seed.js` + `smoke.js`）
+
+- 交付内容：`seed.js` 22.20 段 9 类数据——评估模型 1、评估 17（12 在队 + 5 候选，状态混合 archived/reviewed/draft）、信息 17、申请 2（`all_confirmed` 三人队 + `partial` 两人试训队）与确认 5、调整 3（executed 换队长并同步 `captain_member_id`、draft 换人、captain_ok 退队）、档案 2（published/draft）、排名批次 1 + 排名 7（六维 `parts` 手写）、资格 1 + 名单 7（前 2 正选、后 2 候补，第 3 人工改 `qualified` 并留原因）；`smoke.js` 新增 [51]/[52] 两段。
+- 涉及文件：`backend/src/seed/seed.js`、`backend/test/smoke.js`（2406 → 2675 行）。
+- 验证：`node src/seed/seed.js --force` 后逐表计数与上表一致（实测 `team_eval_model=1 / team_eval=17 / team_profile=17 / team_apply=2 / team_apply_confirm=5 / team_change=3 / team_archive=2 / team_rank_batch=1 / team_rank=7 / team_qual=1 / team_qual_item=7`）。
+
+#### 板块 AE｜主题 8 前端组队治理台（`frontend/js/views/teamgov.js` + `main.js`）
+
+- 交付内容：`#/teamgov` 7 页签（概览与边界 / 能力评估 / 队员信息 / 组队申请 / 调整审批 / 队伍档案 / 排名与资格），与 4.11 节 ①~⑧ 对应；概览页含暂缓与剔除清单、FR-TEAM-005 边界表；评估页含雷达图、能力矩阵、版本历史；申请页含确认/审核/撤回；调整页含 diff 弹窗与留痕表；档案页含版本对比、目标回写、发布归档；排名页含六维榜、批次历史、资格名单与人工调整、组队方案与建议。
+- 涉及文件：`frontend/js/views/teamgov.js`（新建，541 行）、`frontend/js/main.js`（`import teamgov` + 合并 `VIEWS` + 菜单「赛事」组 `teams` 之后加「组队治理台」，`team:read` 显隐）。
+- 验证：`test/uismoke.js` 5 身份 181 项全绿（见 11.25）；写入口显隐逐项对齐 `team:update / apply / rank`；过程中修 3 处自写语法错误（块注释里 `trn_*/camp_*` 提前闭合、两处 `then(modal(...))` 括号不配平）与 1 处 `location` 未定义（改为读 `window.location.hash`）。
+
 ### 12.3 底座、数据与合规板块
 
 | 板块 | 文件 | 变更内容 | 验证 |
@@ -1405,6 +1553,17 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 | 测试框架（v1.6） | `backend/test/smoke.js`、`backend/test/uismoke.js`（新增 **228 行**） | [49]/[50] 两段扩写：4 项断言前提改写（未归档终态、40256 探测身份、逾期释放目标场次、复盘基线）、新增催办 10 项、越权与补录标题等反证；`uismoke.js` 自带零依赖 DOM 垫片起真实服务做前端渲染验收 | **50 段 1040 通过 / 0 失败**（接手 867/9 且崩溃 → 1030/0 → 1040/0）；前端 121 项全绿 |
 | 合规扫描（v1.6） | 全仓 + 运行库 | 新增文件与改动均无真实姓名/证件号；`data/*.db`、`*.db.bak*`、`*.log`、`secret.key`、`probe*` 全部在 `.gitignore` 内；临时探针与运行日志提交前已删除，同学原有 `probe.js / probe2.js` 保持原样 | 提交前 `git status` 仅 **7 改 + 2 新增**，无运行期产物 |
 | 文档（v1.6） | `backend/README.md`、`README.md` | 新增 **4.10 节**（21 项对照 + 设计取舍 + 暂缓）；第 5 节 40233~40290 码表；第 7 节规模与四个测试脚本；第 8 节 11 视图 34 页面；第 9 节补 21 项与集训侧暂缓；第 10 节新增第 38~41 步演示脚本；第 11 节新增 11.19~11.22；第 12 节板块 V~AB 与 v1.6 行；根 README 同步 555 / 117 / 34 / 1040 | 文档内所有规模数字均为本机实测（模块 26、字典 106、权限 61、迁移 1671 行、008 456 行），未沿用外部机器历史数字 |
+
+| 迁移（v1.7） | `backend/src/migrations/009_team.sql`（新增 **296 行**） | 组队治理域 **11 张新表**（`team_eval_model / team_eval / team_profile / team_apply / team_apply_confirm / team_change / team_archive / team_rank_batch / team_rank / team_qual / team_qual_item`）+ **3 表 17 列 ALTER**（`team_team` 7 / `team_member` 3 / `team_recommend` 7）+ **18 条索引**；文件头逐条写「功能编号 ↔ 表列 ↔ 讨论区楼号」与剔除/暂缓清单（FR-TEAM-005 剔除、性格匹配/默契度/AI 暂缓） | 迁移台账新增 `009_team`；`/api/health` 表数 130（业务表 128） |
+| 模块注册（v1.7） | `backend/src/app.js` | 追加 `teamgov`（共 **27 个模块**） | 启动无路由冲突，路由 **608 条**；`/api/teamgov/*` **53 条** |
+| 权限（v1.7） | `backend/src/core/auth.js` | 新增 `team:read / team:create / team:update / team:approve / team:rank / team:apply`；副会长补 `team:update / approve / rank`，队长补 `team:apply / approve`，会员补 `team:apply`，`observer` 补 `team:read` | 全仓权限点 **64** 个（含 13 个通配）、角色 8 个；`uismoke` 5 身份按钮显隐逐条对上 |
+| 字典（v1.7） | `backend/src/core/dict.js` | 新增 **16 组**：`team_type / team_eval_source / team_eval_status / team_eval_rating / team_profile_visibility / team_captain_mode / team_apply_status / team_confirm_status / team_change_type / team_change_status / team_archive_status / team_qual_target / team_qual_result / team_qual_status / team_member_source / team_recommend_status`；`team_confirm_status` 的拒绝值统一为 `declined` | `/api/meta/dicts` 返回字典键 **122** 组 |
+| 错误码（v1.7） | `backend/src/modules/teamgov.js` | 新段 **40291~40360**（实测 **69** 个实占号，40291 预留） | 第 5 节新增对照表；[51]/[52] 段按码逐条断言 |
+| 演示数据（v1.7） | `backend/src/seed/seed.js` | **22.20 段** 9 类：模型 1 / 评估 17 / 信息 17 / 申请 2 + 确认 5 / 调整 3 / 档案 2 / 排名批次 1 + 排名 7 / 资格 1 + 名单 7 | `--force` 重灌后逐表计数与 11.24 一致 |
+| 派生产物（v1.7） | `backend/data/routes.txt`、`backend/sql/schema-mysql.sql` | 重生成：路由 555 → **608 条**；DDL 117 → **128 个 CREATE TABLE / 110 条索引**，`TEXT DEFAULT 0` 为 0、括号不配对 0 | 与 `/api/health`（130 表）、README 数字逐项一致 |
+| 测试框架（v1.7） | `backend/test/smoke.js`、`backend/test/uismoke.js` | 新增 [51]/[52] 两段（2406 → 2675 行）；`uismoke.js` 扩 teamgov 7 页签 + 3 条权限显隐反证（228 → 251 行） | **1132 通过 / 0 失败**；前端 5 身份 **181 项**全绿 |
+| 前端（v1.7） | `frontend/js/views/teamgov.js`（新增 **541 行**）、`frontend/js/main.js` | `#/teamgov` 7 页签（概览边界 / 能力评估 / 队员信息 / 组队申请 / 调整审批 / 队伍档案 / 排名资格）；菜单「赛事」组 `teams` 之后注册「组队治理台」，`team:read` 显隐 | `node test/uismoke.js all` 5 身份 181 项全绿 |
+| 文档（v1.7） | `backend/README.md`、`README.md` | 新增 **4.11 节**（8 项 + 1 边界视图，逐条楼号）、第 5 节 40291~40360 码表、第 11 节 11.23~11.26、第 12 节 v1.7 行与板块 AC~AE、12.3 十行；根 README 同步 608 / 128 / 122 / 1132 / 35 页面 | 所有规模数字本机实测（模块 27、字典 122、权限 64、索引 110、迁移 009 296 行、`teamgov.js` 1561 行） |
 
 ### 12.4 后续维护约定
 

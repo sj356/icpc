@@ -73,6 +73,7 @@ const MENU = [
 ];
 
 const el = { login: document.getElementById('login'), app: document.getElementById('app'), view: document.getElementById('view') };
+let unreadTimer = null;   // 未读轮询的定时器句柄，登录时重建、退出时清掉
 
 function showLogin(msg) {
   api.store.token = '';
@@ -82,6 +83,16 @@ function showLogin(msg) {
   const box = document.getElementById('login-msg');
   const btn = document.getElementById('login-btn');
   setLoginMsg(box, msg);
+
+  // 每次回到登录页都把按钮恢复成可点状态（否则上一次失败会把它永久卡在「正在登录…」）
+  btn.disabled = false;
+  btn.textContent = '登 录';
+
+  // 先断掉路由监听和未读轮询，再清地址栏——不然改 hash 会触发一次带空 token 的页面请求，弹一串 401
+  window.onhashchange = null;
+  clearInterval(unreadTimer);
+  unreadTimer = null;
+  if (location.hash) location.replace('#/');
 
   // 演示账号 chip：点一下就把账号密码填进输入框，免得手敲
   el.login.querySelectorAll('.acc-chip').forEach((chip) => {
@@ -100,15 +111,17 @@ function showLogin(msg) {
     const fd = new FormData(f);
     setLoginMsg(box, '');
     btn.disabled = true;
-    const old = btn.textContent;
     btn.textContent = '正在登录…';
     try {
       await api.login(fd.get('username'), fd.get('password'));
       await boot();
     } catch (err) {
+      // 只有「带着旧 token 被踢回来」（会话过期，boot 里已经换成新的登录页）才需要提前退出，
+      // 单纯密码错不能走这条——否则按钮就永久卡在「正在登录…」，什么提示都不给。
+      if (err && err.code === 401 && err.expired) return;
       setLoginMsg(box, err.message);
       btn.disabled = false;
-      btn.textContent = old;
+      btn.textContent = '登 录';
       f.password.select();
     }
   };
@@ -133,7 +146,8 @@ async function boot() {
   window.onhashchange = route;
   await route();
   pollUnread();
-  setInterval(pollUnread, 60000);
+  clearInterval(unreadTimer);          // 反复登录会叠加定时器，先清再设
+  unreadTimer = setInterval(pollUnread, 60000);
 }
 
 function renderNav() {
@@ -163,6 +177,7 @@ function renderMe() {
 }
 
 async function pollUnread() {
+  if (!api.store.token) { clearInterval(unreadTimer); unreadTimer = null; return; }   // 已退出就别再发请求
   try {
     const d = await api.get('/notifications/my', { size: 1 });
     const dot = document.getElementById('unread-dot');

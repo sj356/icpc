@@ -19,8 +19,11 @@ export async function req(method, path, body, opt = {}) {
   }
   const res = await fetch(BASE + path, { method, headers, body });
   if (res.status === 401) {
+    const hadToken = !!store.token;          // 带 token 却被拒 = 会话过期；没带 token 被拒 = 账密错
     store.token = '';
-    throw Object.assign(new Error('登录状态已失效，请重新登录'), { code: 401 });
+    const j = await res.json().catch(() => null);
+    const msg = (j && j.msg) || (hadToken ? '登录状态已失效，请重新登录' : '账号或密码错误');
+    throw Object.assign(new Error(msg), { code: 401, expired: hadToken });
   }
   const json = await res.json().catch(() => ({ code: res.status, msg: '响应不是合法 JSON' }));
   if (json.code !== 0) throw Object.assign(new Error(json.msg || '请求失败'), { code: json.code, data: json.data });

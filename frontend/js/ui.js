@@ -119,7 +119,11 @@ export function confirmBox(text, onOk, tone) {
 
 /** 表单弹窗；fields: [{name,label,type,options,required,value,hint,rows}]，options 可为数组 / 函数 / Promise；desc 为标题下的说明文字或节点 */
 export async function formModal({ title, desc, fields, submitText, onSubmit, wide }) {
-  for (const f of fields) {
+  // fields 本身也允许是函数或 Promise（视图里大量写成 fields: async () => [...]，需要先取回数组）。
+  // 早先这里直接 for...of 遍历，传函数时一个字段都渲染不出来——弹窗是空白的，看起来就像按钮没反应。
+  if (typeof fields === 'function') fields = await fields();
+  else if (fields && typeof fields.then === 'function') fields = await fields;
+  for (const f of fields || []) {
     if (typeof f.options === 'function') f.options = await f.options();
     else if (f.options && typeof f.options.then === 'function') f.options = await f.options;
   }
@@ -366,4 +370,20 @@ export function refresher() {
   box.bind = (fn) => { box.fn = fn; };
   box.run = () => box.fn && box.fn();
   return box;
+}
+
+/**
+ * 软刷新：只重跑当前视图，不整页 reload。
+ * 整页 reload 会把手上刚弹出来的 toast 提示一起冲掉（2.4 秒的反馈直接消失）、
+ * 把页签/滚动/筛选条件全部重置，用户点完按钮看到的就是「闪一下但没反应」。
+ * 这里改成通知外壳重新渲染当前 hash 对应的视图。
+ */
+export function softRefresh() {
+  const w = (typeof window !== 'undefined') ? window : null;
+  if (!w) return;
+  if (typeof w.dispatchEvent === 'function' && typeof w.Event === 'function') {
+    w.dispatchEvent(new w.Event('hashchange'));
+    return;
+  }
+  if (typeof w.onhashchange === 'function') { w.onhashchange(); return; }
 }

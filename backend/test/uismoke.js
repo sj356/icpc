@@ -110,6 +110,39 @@ const check = (name, cond, extra) => { if (cond) { pass++; console.log(`  ✔ ${
 const allText = (n) => (n instanceof El ? n.textContent + n.childNodes.map(allText).join('') : '');
 const buttonsOf = (n, out = []) => { if (n instanceof El) { if (n.tagName === 'BUTTON') out.push(n); n.childNodes.forEach((c) => buttonsOf(c, out)); } return out; };
 
+/* ------------------------------------ 源码级守护（v1.12：防止「点了没反应」回归） */
+
+function runStatic() {
+  const fs = require('node:fs');
+  const VDIR = path.join(__dirname, '..', '..', 'frontend', 'js', 'views');
+  const uip = path.join(__dirname, '..', '..', 'frontend', 'js', 'ui.js');
+  const ui = fs.readFileSync(uip, 'utf8');
+  const files = fs.readdirSync(VDIR).filter((f) => f.endsWith('.js'));
+  const src = {}; files.forEach((f) => { src[f] = fs.readFileSync(path.join(VDIR, f), 'utf8'); });
+
+  check('ui.js 提供 softRefresh（就地重绘，不整页刷新）', /export function softRefresh/.test(ui));
+  check('softRefresh 走 hashchange 且对无 Event 环境安全', /dispatchEvent\(new w\.Event\('hashchange'\)\)/.test(ui) && /typeof w\.Event/.test(ui) && /typeof w\.onhashchange/.test(ui));
+  check('formModal 允许 fields 传函数/Promise', /typeof fields === 'function'/.test(ui));
+  const reloadFiles = files.filter((f) => /location\.reload\s*\(/.test(src[f]));
+  check('全部视图不再出现 location.reload()', reloadFiles.length === 0, reloadFiles.join(','));
+  const softCallers = files.filter((f) => /softRefresh\s*\(/.test(src[f]));
+  const notImported = softCallers.filter((f) => !new RegExp("import\\s*\\{[^}]*\\bsoftRefresh\\b", 's').test(src[f]));
+  check('用到 softRefresh 的文件都已 import', notImported.length === 0, notImported.join(','));
+  check('softRefresh 已被实际调用（≥40 处）', Object.values(src).reduce((a, s) => a + (s.match(/softRefresh\(\)/g) || []).length, 0) >= 40);
+  const trg = src['trngov.js'];
+  check('复盘表单可选关联知识点（知识树多选）', /name: 'knowledge_ids'[\s\S]{0,120}multiselect/.test(trg));
+  check('复盘表单不再是死代码 kn 常量', !/\.flat \? \[\] : \[\]/.test(trg));
+  check('个人规划目标知识点也改为知识树多选', (trg.match(/目标知识点（按知识树选）/g) || []).length === 2);
+  check('知识点提交前转成数字数组', (trg.match(/knowledge_ids: \(v\.knowledge_ids \|\| \[\]\)\.map\(Number\)/g) || []).length === 3);
+  check('知识树渲染带层级与折叠开关', /renderTree = \(nodes, depth = 1\)/.test(src['content.js']) && /class: 'tree' \+ \(depth > 1 \? ' sub' : ''\)/.test(src['content.js']) && /classList\.toggle\('off'\)/.test(src['content.js']));
+  const cssTxt = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'css', 'app.css'), 'utf8');
+  check('知识树缩进与引导线样式已补齐', /\.tree \.sub ul \{ padding-left: 20px/.test(cssTxt) && /\.tree \.sub \{/.test(cssTxt) && /\.tree \.off \{ display: none/.test(cssTxt));
+  const int = src['intel.js'];
+  check('画像页查看会员下拉框对全域角色恒开', /if \(api\.isAllScope\(\)\) \{/.test(int) && !/if \(!memberId && api\.isAllScope\(\)\)/.test(int));
+  check('画像页不再用 clear(box) 连带清掉下拉框', /loading\.remove\(\)/.test(int) && !/clear\(box\);/.test(int));
+  check('全 0 画像有空数据说明', /这个账号还没有答题记录/.test(int));
+}
+
 async function runRole(role) {
   console.log(`\n===== 身份 ${role} =====`);
   ALL.clear();
@@ -328,7 +361,7 @@ async function runRole(role) {
   bootstrap();
   const server = app.listen(PORT);
   await new Promise((r) => setTimeout(r, 300));
-  try { for (const r of ROLES) await runRole(r); } catch (e) { console.log('运行期异常：' + ((e && e.stack) || e)); fail++; problems.push('视图渲染抛异常'); } finally { server.close(); }
+  try { if (ROLE === 'coach') runStatic(); for (const r of ROLES) await runRole(r); } catch (e) { console.log('运行期异常：' + ((e && e.stack) || e)); fail++; problems.push('视图渲染抛异常'); } finally { server.close(); }
   console.log('\n══════════════════════════════════════════════════════════');
   console.log(`  前端视图验收：通过 ${pass} 项，失败 ${fail} 项`);
   problems.forEach((p) => console.log('   - ' + p));

@@ -243,3 +243,14 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; backgrou
   border-bottom: 2px solid transparent; font-size: 13.5px; }
 .tabs .tab.on { color: var(--brand); border-bottom-color: var(--brand); font-weight: 600; }
 .mpick { width: auto; margin: 0; }
+
+/* ------------------------------------------------ v1.12 知识树层级与折叠
+   原来 .tree > ul { padding-left:0 } 对每一层都生效，二三级被拉回同一条竖线，
+   ▸ 也只是文字。这里补缩进、引导线，以及真正可点的折叠开关。 */
+.tree .tw { width: 15px; flex: 0 0 15px; text-align: center; color: #7b8794; cursor: pointer; user-select: none; }
+.tree .tw:hover { color: var(--brand); }
+.tree .nm { font-weight: 600; }
+.tree .tn.lv1 .nm { color: #1f2937; }
+.tree .sub ul { padding-left: 20px; }
+.tree .sub { margin-left: 10px; padding-left: 9px; border-left: 1px dashed #d9dee8; }
+.tree .off { display: none; }

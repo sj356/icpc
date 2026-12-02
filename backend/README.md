@@ -2,7 +2,7 @@
 
 > 课程：《UML 与软件工程建模》软件需求分析实践（学习通讨论区主题 1「ICPC 协会管理功能」）
 > 需求来源：老师功能表 FR-MEM-001~008 + 30 条同学回复 + AI 助教示范答案（FR-MEM-009~012）
-> 交付：`backend/`（Express + node:sqlite，30 个模块 / **776 条接口** / **165 张业务表**）与 `frontend/`（零构建单页应用，13 个视图 / **38 个页面**）；回归 **58 段 1332 项冒烟断言全绿**，另有 **5 身份 406 项前端渲染验收**（`node test/uismoke.js all`）
+> 交付：`backend/`（Express + node:sqlite，30 个模块 / **776 条接口** / **165 张业务表**）与 `frontend/`（零构建单页应用，13 个视图 / **38 个页面**）；回归 **58 段 1332 项冒烟断言全绿**，另有 **5 身份 421 项前端渲染验收**（`node test/uismoke.js all`）
 > 需求来源含九次讨论的共识清单，功能已全部落地：主题讨论 2「知识点题库管理子系统」47 条回复 → 10 项（4.5 节）、主题讨论 3「训练管理子系统」49 条回复 → 12 项（4.6 节）、主题讨论 4「寒假集训管理」50 条回复 → 15 项（4.7 节）、主题讨论 5「校赛管理」49 条回复 → 11 项（4.8 节）、主题讨论 6「非 XCPC 比赛报名管理」41 条回复 → 10 项（4.9 节）、主题讨论 7「暑假集训管理」51 条回复 → 21 项（4.10 节）、主题讨论 8「组队管理」38 条回复 → 8 项（4.11 节）、主题讨论 9「XCPC比赛管理」52 条回复 → 8 项 + 1 边界视图（4.12 节）
 > 时间基准：演示数据以 2026-11-30 为「今天」生成
 
@@ -43,7 +43,7 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 | `node test/probe2.js` | 报表/集训/组队/通知/审计/账号形状 → `data/probe2.txt` |
 | `node test/mysql-ddl.js` | 由运行库镜像生成 `sql/schema-mysql.sql`（当前 117 张表 / 2033 个列定义） |
 | `node test/dump-routes.js` | 导出接口清单 → `data/routes.txt`（当前 555 条，README 第 7 节以此对账） |
-| `node test/uismoke.js all` | 前端视图渲染验收：零依赖 DOM 垫片起真实服务，跑 coach / vice_president / director / member / observer 五个身份（121 项） |
+| `node test/uismoke.js all` | 前端视图渲染验收：零依赖 DOM 垫片起真实服务，跑 coach / vice_president / director / member / observer 五个身份（421 项，含 v1.12 起的 15 项源码守护） |
 
 ### 演示账号（密码见括号）
 
@@ -799,7 +799,7 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 - **接口清单** `node test/dump-routes.js`：不启服务，直接遍历 Express 路由树生成 `data/routes.txt`（当前 **776 条**；模块数 **30**；v1.10 +57 条 `/api/recgov/*`，v1.11 +2 条 `/api/training/plans/generate` 与 `/api/training/plans/:id/confirm`），README 的接口统计以此为准，改完接口重跑一次即可对账。
 - **表关系取证检查** `node test/schema-relations.js`（v1.11 新增，可直接挂回归）：不靠命名猜关系。先从 `src/modules|core|seed|migrations` 每条 SQL 里解析 `FROM 表 别名` / `JOIN 表 别名` / `ON a.col = b.id`，得到「源表.源列 → 目标表」的**事实关系**；再与模式里的 `*_id` 列对账，分出「有证据 / 仅命名约定 / 多态列（`biz_id`、`target_id`）/ 一列多目标」；最后对每条有证据的关系真跑 `LEFT JOIN ... IS NULL` 实测悬空引用，**有悬空则退出码 1**。`--write` 产出 `data/relations.txt` 与 `data/relations-er.md`（Mermaid ER，只画有证据的关系）。当前基线：表 166（业务 165）｜`*_id` 列 328｜有证据 128｜仅命名约定 196｜多态 4｜一列多目标 1｜**悬空 0**。踩过的坑：第一版按 `<父表>_id` 命名猜目标表，报出 12 处「悬空引用」全是假案（`qb_wrong_book.problem_id` 实为 `qb_problem` 却被猜成 `ct_problem`、`trn_alert.rule_id` 实为 `trn_alert_rule` 却被猜成 `mb_rule`），改成取证制后归零——教训写在脚本头注释里，别再用命名当证据。
 - **DDL 一致性自检**：`node test/mysql-ddl.js` 末尾打印 `CREATE TABLE / AUTO_INCREMENT / TEXT DEFAULT / UNIQUE / PRIMARY KEY / 表达式索引 / 括号不配对索引语句` 计数，`TEXT DEFAULT` 必须为 0（MySQL 不允许 TEXT 带默认值），`括号不配对索引语句` 必须为 0。当前基线（迁移 001~013 全量应用）：**165** 张业务表、TEXT DEFAULT 0、UNIQUE **80**、PRIMARY KEY **166**、索引 **166** 条（含 **5** 条 `IFNULL` 表达式索引）、括号不配对 0。**v1.11 起本脚本支持 `ICPC_DB=<路径>` 指定源库**：以前这里写死 `data/icpc.db`，演示库被 `npm start` 占用（Windows 上删不掉，`npm run reset` 报 EBUSY）时就会静默导出旧结构、少掉刚加的迁移列——本次实际踩到，改法与验证见 11.35。v1.4.1 修掉了生成器按第一个右括号截断的缺陷——`uq_ctrole` 含 `IFNULL(...)` 时会被切坏成非法 SQL（见 12.3 派生工具行）；本批又修掉一个**静默丢列**缺陷：建表语句里的行尾 `--` 注释会连同下一列开头被切成同一段，导致列名正则匹配失败、整列被丢弃（`ms_series` 17 列只吐出 5 列，且旧文件停在 95 张表），修法见 11.20 缺陷 D-9。
-- **前端渲染验收** `node test/uismoke.js all`：零依赖 DOM 垫片（本文件内实现 `document / Element / fetch / sessionStorage`，不引第三方库）起真实 Express 服务，按 coach / vice_president / director / member / observer 五个身份逐个渲染 `#/summergov` 的 18 个页签，断言「页签数量与权限矩阵一致、每个页签无接口/字段错误、写按钮按接口 `requirePerm` 口径显隐、全程无未捕获异常」，实测 **5 身份 121 项全绿**（详见 11.21）。
+- **前端渲染验收** `node test/uismoke.js all`：零依赖 DOM 垫片（本文件内实现 `document / Element / fetch / sessionStorage`，不引第三方库）起真实 Express 服务，按 coach / vice_president / director / member / observer 五个身份逐个渲染 `#/summergov` 的 18 个页签，断言「页签数量与权限矩阵一致、每个页签无接口/字段错误、写按钮按接口 `requirePerm` 口径显隐、全程无未捕获异常」，实测 **5 身份 421 项全绿**（v1.12 起含 15 项源码守护，详见 11.38；各批历史数值见对应小节，按 12.4 第 7 条不回改）。
 - **冒烟结果的完整记录（分段计数、缺陷台账、浏览器验收）已单独成节，见第 11 节。**
 
 ---
@@ -819,6 +819,17 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 - `api.js`：统一拆 `{code,msg,data}`，401 自动清 token 回登录页；`can(perm)` / `isAllScope()` / `dictLabel()`。
 - `ui.js`：`listView(cfg)` 是全站主力装配器（搜索 + 筛选 + 列定义 + 行操作 + 新建表单 + 详情 + 分页），60% 页面靠配置生成；图表为手写 SVG（雷达/折线/条形）。
 - `main.js`：hash 路由 + 按权限渲染菜单 + 未读轮询 60s + 全局回车搜索。
+
+**v1.12 实操反馈第三轮：修的是「点了没反应」这一类体感问题（纯前端，后端零改动）**
+
+这轮没有新需求，是把三条现场反馈追到底：「生成画像怎么生成不了」「知识树也没展现出来」「好多按键点击没反应」。接口层先排除嫌疑（`/api/knowledge/tree` 返回 9 个一级 57 节点、`/api/profile/capability/recompute` 返回 29 人、`/api/profile/radar?memberId=1` 出 48 条轴），38 个路由在真实浏览器里全部渲染成功、零 `console.error`，所以问题一定在交互层。追出四个各自独立的根因：
+
+- **整页刷新把反馈吞了（41 处）**：`campgov` 5、`content` 9、`core` 1、`events` 2、`intel` 8、`people` 7、`trngov` 9 处 `location.reload()`。`toast()` 挂在 `#toast-root` 上 2.4 秒后自己消失，而 reload 是立刻发生的——提示刚弹出来就被销毁，页签和滚动位置还跳回默认值。用户看到的就是「点一下什么反应都没有」。改法：`ui.js` 新增 `softRefresh()`（派发 `hashchange` 让路由重绘当前页，拿不到 `Event` 时退回 `window.onhashchange()`，保证 uismoke 的 DOM 垫片里也能空转），41 处全部换成它并在 7 个视图的命名导入里补上。
+- **表单弹窗是空白的（23 处调用踩同一个坑）**：`formModal({ fields: async () => [...] })` 这种写法遍布全站，但 `formModal` 里是直接 `for (const f of fields)` 遍历——传函数进去遍历不出任何东西，于是弹窗打开后一个字段都没有，标题栏还在、内容是空的。训练复盘、编辑资源、发起异动、提交申诉、登记奖惩、推荐域的三处表单都中招。改法：`formModal` 开头先把函数 / Promise 取回成数组再遍历，一处改动把 23 个入口一起救活。
+- **知识树被 CSS 拉平**：`renderTree` 每往下画一层就套一个新的 `.tree`，而 `.tree > ul { padding-left: 0 }` 对**每一层**都生效，二三级被拽回到跟一级同一条竖线上，看上去就是一张 57 行的平铺列表；那个 `▸` 又只是拼在名字前面的文字，点不动。改法：`renderTree(nodes, depth)` 带层深，子层套 `.tree.sub`（缩进 20px + 虚线引导线），`▾ / ▸` 变成真开关（点它切换子树 `.off`），叶子节点用 `·` 对齐。另外复盘表单里 `const kn = (await api.get('/knowledge/tree').catch(() => [])).flat ? [] : [];` 是一行恒为 `[]` 的死代码、且 `kn` 建完根本没用过，导致「关联知识点」这一项在 UI 上压根不存在——现在按知识树缩进多选（复盘 1 处 + 个人规划 2 处），提交前 `.map(Number)` 落进 `trn_review.knowledge_ids`。
+- **画像页的切换入口被自己清掉了**：`profile()` 把「查看会员」下拉框和「生成画像…」loading 一起塞进 `box`，随后 `clear(box)` 清 loading 时把下拉框一并抹掉，所以 admin 和 coach 都从来没见过它；再加上条件写的是 `!memberId && api.isAllScope()`，像王老师这种「绑了会员又是全域」的账号连建下拉框那步都不会走。现在条件是 `api.isAllScope()`、loading 单独 `loading.remove()`，并且当 `solved / avgMastery / rating` 全为 0 时补一句人话提示（全 0 是真的没答题记录，不是生成失败——雷达图收成中心点在演示时极易被误读成坏了）。
+
+验证（都跑在这台机器的真实浏览器上，不是纸面推断）：复盘弹窗字段 0 → 10、其中知识点多选渲染出 57 个勾选项；点「全量重算」后 `window` 上的标记仍在（证明没整页刷新）且 toast「重算 29 人」留在屏上；「生成推荐」弹窗字段 0 → 2；知识树 9 个 `.tree.sub`、子层 `padding-left: 20px`、`border-left: dashed`，点 `▾` 子树 `display: block → none → block`；新建一级知识点后页面不刷新而节点数 57 → 58、新知识点当场出现在树上（探针数据已删干净，树回到 57）。回归：`node test/smoke.js` **1332 项 / 0 失败**（后端没动，数字不变），`node test/uismoke.js all` **5 身份 421 项 / 0 失败**（98/83/83/82/75，coach 段新增 15 项源码守护：全仓 `location.reload` 残留 0、`softRefresh` 已调用 ≥40 处且调用者都已 import、`formModal` 支持函数 fields、知识树层级与折叠代码在位、画像页不再 `clear(box);`、全 0 提示在位）。这轮再次说明：**接口全绿不等于功能可用**，前端装配层的断裂只能靠真实浏览器点一遍发现。
 
 ---
 
@@ -1500,6 +1511,29 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 | 运行库 | `GET /api/health` | 表计数 **167**（业务 165 + 迁移台账 + sqlite 内部表）、模块 **30**、字典 **178 组** | 冒烟 [1] 与 [59] |
 
 
+### 11.37 本轮测试环境与全量回归（v1.12 实操反馈第三轮：点了没反应 / 生成不了 / 知识树没展现）
+
+- 环境：Windows 本机、Node 22.23.2；**本轮全部改前端，后端零改动**，所以验收入口从「接口对不对」换成「真实浏览器里点了有没有反馈」。演示服务用用户自己起的 `http://127.0.0.1:5178`（PID 27004，库已在迁移 013），静态目录实时读盘，改完 `frontend/js` 刷新即可生效，不需要重启、也没有跑 `npm run reset`。
+- 取证方式（记下来，下次同类问题少走弯路）：`frontend/_probe*.html` 这类同源 iframe 探针页把整套 SPA 装进 iframe，逐路由改 `contentWindow.location.hash`，抓 `unhandledrejection` / `console.error` / `#toast-root` 变化 / DOM 结构，再 `sendBeacon` 回本地一次性收集器（Edge headless 的 `--dump-dom` 在这台机器输出 0 字节，只能走回传；`--screenshot` 必须给绝对路径）。探针与收集器都是临时文件，**跑完即删，不进仓库**（本轮 10 个已删）。
+- 关键教训一：**同一份探针结果不可信过一次带刷新的点击**。第一版探针点了「重算本人画像」，该按钮的 handler 里带 `location.reload()`，页面一刷，我握着的 `contentWindow` / 元素引用全部失效，后面每个页面读到的都是同一份旧快照——看起来像「所有按钮都没反应」，实际是探针自己瞎了。改成软刷新之后再点，才拿到真实结果。
+- 关键教训二：`formModal` 不认函数型 `fields`，而全站 23 处按 `fields: async () => [...]` 写，弹窗渲染成空白。这类缺陷**冒烟测不出来**（后端全对）、**uismoke 也测不出来**（垫片不跑真实点击），只有真实浏览器点进去才发现。
+- 全量冒烟 `node test/smoke.js`：**58 段 1332 项，0 失败**（与 v1.11 同口径，本批未改后端）。
+- 前端验收 `node test/uismoke.js all`：**5 身份 421 项全绿**（98/83/83/82/75）。coach 段比 v1.11 多 15 项，全部是「源码级守护」，把本轮四类问题钉死：`softRefresh` 存在且实现安全、`formModal` 允许函数 fields、视图目录 `location.reload(` 残留 0、用到 `softRefresh` 的 7 个文件都已命名导入、调用点 ≥40、复盘与两处个人规划的知识点均为知识树多选、提交前 `.map(Number)`、知识树 `depth/tw/toggle('off')` 与 CSS 缩进引导线在位、画像页 `loading.remove()` 且不再出现 `clear(box);`、全 0 画像提示在位。
+- 真实浏览器复验（本轮的验收主体，逐条实测值见第 8 节 v1.12 段）：复盘弹窗字段 0 → 10（含 57 个知识点勾选项）、画像页切到会员 id=1（张三，`solved=199 / avg=52.3 / 48 轴`）雷达图正常张开、知识树折叠 `block → none → block`、新建知识点后不刷新即出现在树上（57 → 58，测试数据已清理，回到 57 / 其中停用 2）。
+- 派生值别当常量背：张三的平均掌握度是实时聚合出来的，同一份代码在**刚 `npm run reset` 的干净库**里算出 **45.2**，在开发机这份跑过额外答题流水的库里是 **52.3**；雷达轴数 48、`solved=199`、`rating=1960` 两处一致。答辩现场报数以当场查到的值为准。
+- 派生一致性：`data/routes.txt` 仍 **776 条**、`sql/schema-mysql.sql` 仍 **165 表 / 166 索引**、字典 **178 组**、`/api/health` 表计数 **167** / 模块 **30** —— 本批未动后端与迁移，派生物无需重导。
+- 结构自检：`frontend/js` 与 `frontend/js/views` 全部文件 `node --check` 通过；`css/app.css` 追加 256 行末尾的 `.tree .tw / .nm / .sub / .off` 规则，未删除任何既有规则。
+
+### 11.38 派生一致性检查（v1.12）
+
+| 项 | 命令 | 结果 | 说明 |
+| --- | --- | --- | --- |
+| 冒烟 | `node test/smoke.js`（端口 5199，库 `data/smoke.db`） | **1332 项 / 0 失败** | 后端零改动，数字与 v1.11 一致 |
+| 前端 | `node test/uismoke.js all`（每身份独立进程，端口 5299） | **421 项 / 0 失败**（98/83/83/82/75） | 比 v1.11 的 406 多 15 项，均为本批源码守护 |
+| 接口 | `node test/dump-routes.js` | `data/routes.txt` **776 条** | 未变 |
+| DDL | `node test/mysql-ddl.js` | **165 表 / 166 索引** | 未变（演示库已到 013，可直接跑，不需要 `ICPC_DB`） |
+| 浏览器 | Edge headless 探针 + 截图 | 38 路由零报错；四类缺陷修复逐项可见 | 探针文件用完即删，不进仓库 |
+
 ## 12. 修改更新记录（按功能板块）
 
 仓库自 v1.4.1 起挂远端 `https://github.com/sj356/icpc`（提交作者用 GitHub noreply 邮箱，不用个人真实邮箱），但**改动仍以「功能板块」为台账单位登记**——每个板块写清**交付了什么、本轮改了什么、动了哪些文件、接口与字段有什么变化、怎么验的**，便于按功能追问而不是按文件翻找或按 commit 逐条比对。讨论区编号（①~⑮）沿用 4.7 节对照表，非 XCPC 报名域 ①~⑩ 沿用 4.9 节。规模列凡未实测的一律写「—」，不做推算。
@@ -1526,6 +1560,7 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 | **v1.10.1** | **2026-12-02（当日，实操演示后）** | **不是新需求，是浏览器实操暴露的两件事：① 演示时「输完账号点登录没反应」②「登录页太丑」** | **登录页与外壳样式重构批次（纯前端，接口与数据零改动）**：根因是 `frontend/index.html` 用的类名（`.login` / `.login-card` / `.login-sub` / `.side-brand` / `.user-card` / `.spacer` / `.dot`）与 `frontend/css/app.css` 里真实定义的类名（`.login-wrap` / `.login-box` / `.login-brand` / `.side-head` / `.side-foot` / `.top-right` / `.badge-dot`）长期错位，登录页与主外壳的样式基本没命中，浏览器只渲染出裸 input + 一条蓝色按钮；历史上冒烟与 `uismoke.js` 都只验「JS 渲染出的 DOM 与权限显隐」，不验 CSS，所以一直没被发现。**本轮改动**：`index.html` 登录页整块重写（左深色品牌区：标题 + 一句话副标 + 四组能力清单 + 底部四格规模；右登录区：账号密码 + 主按钮 + 错误提示 + **7 个演示账号胶囊，点一下自动填充账密** + 角色看什么的提示），窄屏 ≤900px 自动退化成单列；外壳类名全部改成 CSS 里存在的名字；`css/app.css` 补齐登录段样式，并**顺带补上视图里早就在用但从未定义的通用类**（`code` / `.sub-h` / `.sub-t` / `.grid2` / `.tabs .tab` / `.mpick` / `.form-msg`）——这些此前在各治理台页面里一直是「写了没样式」状态；`js/main.js` 增加 `setLoginMsg()`（错误提示从「一直占位的空行」改为「有才显示」）、演示账号胶囊填充、登录按钮提交中禁用并显示「正在登录…」，页面加载失败的提示框从借用 `.login-msg` 改为专用 `.err-box`；`js/ui.js` 的表单校验错误框从 `.login-msg` 改为 `.form-msg`（否则会跟着新规则一起被隐藏）。**规模列不变**（774 接口 / 165 表 / 38 页面 / 1311 冒烟均为原有口径，本批未增删任何接口与表） | **774 / 165 / 38 / 1311（不变）** | **`node --check` 全通过；冒烟 57 段 1311 通过 / 0 失败；`uismoke.js` 5 身份 391 项全绿（80/80/80/79/72），说明改类名没碰坏 DOM 契约；新增两项前端专项核对：① 用正则把 HTML + 全部 JS 里出现的 class 与 CSS 选择器做差集，从改造前「缺定义若干」降到仅剩 `code`（标签不是类）与 `toast-root`（已用 id 定义）两处误报；② Edge headless 1440×900 与 1280×860 双视口截图验收登录页，另用一次性临时页注入 token 截图验收登录后外壳（侧栏 / 顶栏 / 工作台），临时页用完即删、未入库** |
 | **v1.10.2** | **2026-12-02（当日，实操演示第二轮）** | **实操截图反馈：「退出登录之后怎么是这个界面」——停在登录页但按钮卡在「正在登录…」、错误框写着「已退出登录」、右上角还弹了一条「登录状态已失效，请重新登录」** | **登录态语义串味修复批次（纯前端，接口与数据零改动）**：根因是后端把「账号或密码错误」和「未登录 / 登录已过期」都返 HTTP 401（`auth.js` 三处 `ApiError(..., 401, 401)`），而 `api.js` 见 401 就一律当会话过期处理并清 token，于是退出登录后的提示、按钮状态、右上角 toast 互相污染；`showLogin()` 既不重置按钮也不清 `location.hash`（地址栏留着 `#/problems`），`boot()` 的未读轮询 `setInterval` 每登录一次就多叠一个。改法：① `api.js` 按「请求前是否带 token」区分两种 401——带旧 token 被拒=会话过期（打上 `err.expired`）、没带 token 被拒=账密错误，并透传后端 msg；② `main.js` 的 `showLogin()` 每次重置按钮文案与 `disabled`、先摘 `window.onhashchange` 再 `location.replace('#/')`（避免带空 token 触发一次页面请求刷出一串 401）、`clearInterval(unreadTimer)`；③ 轮询定时器提为模块级变量，`boot()` 先清再设，`pollUnread()` 无 token 即自停；④ submit 的 catch 只在 `err.expired` 时提前返回，其余分支必须恢复按钮。**规模列不变**（774 / 165 / 38 / 1311） | **774 / 165 / 38 / 1311（不变）** | **本机没有浏览器自动化，改用 Edge headless + 同源 iframe 探针驱动一次真实「登录 → 退出 → 再登录」**：断言写进 `<pre id="out">` 再 `--dump-dom` 抓取，共 **17 项全绿**（未登录时 0 个 toast、点胶囊填充 admin、错密码提示「账号或密码错误」且按钮可点、正确登录后进主界面、退出后按钮恢复「登 录」且可点 + hash 已清 + 0 个 toast、再次登录成功）；第一轮探针探出「错密码后按钮仍卡在正在登录、提示为空」，修完才收口；探针页用完即删未入库；冒烟 57 段 1311 项、`uismoke.js` 391 项复跑全绿 |
 | **v1.11** | **2026-12-02（当日，答辩关键词核对批次）** | **老师列的 21 个答辩关键词逐条回代码核对，查出三处缺：①「手动自动训练计划」只有一半（有手动计划 + 单条推荐采纳，没有整份计划的自动生成）②「表与表之间的关系 / 关系检查」既无文档也无工具（实测全库 0 条 `REFERENCES`）③「怎么做的 / 用 AI 实现的过程 / 提示词工程与防压缩 / Agent note」全部 md 命中 0 行，没有成文材料** | **三件事一起补**。**① 自动生成训练计划**：`013_plan_auto.sql` 给 `trn_plan` 加 5 列（`source` manual/auto、`basis_json` 依据快照、`reviewed_by` / `reviewed_at` / `review_note` 教练确认留痕）+ 1 条索引，**不新建表**；`training.js` 新增 `POST /training/plans/generate`（`trn:create`；纯规则：逐人 `computeMastery` → 同知识点平均掌握度升序取薄弱点 → `<40→L2 / <60→L3 / 其余→L4` 分档（与 `recgov.js` `pickLevel` 同阈值）→ 取该知识点难度 ±1 区间的已审核题并排除全员已完成的题 → 轮转排成一条队列再按天切分，题不够就少排一天、不重复出题凑数）与 `POST /training/plans/:id/confirm`（`trn:assign`；草稿 → `running`，**只有这一步才写 `trn_assignment` 并发站内信**），错误码 **40473~40477**；字典新增 `trn_plan_source`（177 → **178 组**）；前端 `#/training` 加「按薄弱点自动生成草稿」按钮（弹窗列出薄弱点 / 掌握度 / 目标难度 / 候选题数）、「来源」列（手动创建 / 自动生成 + 待确认）与「确认下发」行操作；**顺带修掉 `ui.js` 里 `listView` 忽略 `cfg.create.perm` 的老问题**——此前任何角色都能看到「+ 新建」，点了才被后端 403。**② 表关系检查**：新增 `test/schema-relations.js`，先从后端真实 SQL 的 `FROM / JOIN ... ON` 取证出「源表.源列 → 目标表」的事实关系，再与模式里的 `*_id` 列对账，最后逐条跑 `LEFT JOIN ... IS NULL` 实测悬空引用，有悬空则退出码 1；`--write` 产出 `data/relations.txt` 与 `data/relations-er.md`（Mermaid ER）。第一版按命名猜目标表误报 12 处悬空（`qb_wrong_book.problem_id` 猜成 `ct_problem`、`trn_alert.rule_id` 猜成 `mb_rule`），改取证制后归零，教训写进脚本头注释。**③ 成文材料**：新建 `docs/AI开发过程与提示词记录.md`（12 节）与 `docs/答辩关键词对照.md`（21 条速查表 + 缺口处置），根 README 挂入口 | **776 / 165 / 38 / 1332** | **冒烟 58 段 1332 项通过 / 0 失败**（1311 → 1332，新增 [59] 段 21 项：参数越界 3、越权 2、草稿生成与题量吻合、薄弱点升序与难度分档、草稿期会员看不到任务、来源标签与依据快照回显、确认后才 `running` 并产生分配、重复确认 40477、手动计划 40476、确认人与备注留痕、字典与路由挂载）；**`uismoke.js` 5 身份 406 项全绿**（83/83/83/82/75，每身份 +3：两个按钮按 `trn:create` 显隐 + 来源列渲染）；**`schema-relations.js`：166 表（业务 165）/ 328 个 `*_id` 列 / 128 条有证据关系 / 196 条仅命名约定 / 4 个多态列 / 1 个一列多目标 / 悬空 0**；`routes.txt` 776 条、`schema-mysql.sql` 165 表 / 166 索引、字典 178 组；结构变更按 12.4 规则 9 新开迁移未改旧迁移 |
+| **v1.12** | **2026-12-02（当日，实操反馈第三轮）** | **现场三条反馈：「生成画像的功能怎么生成不了」「知识树也没有展现出来」「好多按键我试着点击都没反应」** | **纯前端缺陷修复批次（后端与数据库零改动）**，四类根因各不相关：① **41 处 `location.reload()`**（campgov 5 / content 9 / core 1 / events 2 / intel 8 / people 7 / trngov 9）在写操作成功后立刻整页刷新，把 2.4 秒生命周期的 toast 直接销毁、页签与滚动位置复位，体感即「点了没反应」→ `ui.js` 新增 `softRefresh()`（派发 `hashchange` 重绘当前页，无 `Event` 时退回 `onhashchange()`）并全量替换；② **`formModal` 不认函数型 `fields`**，而全站 23 处按 `fields: async () => [...]` 写，`for (const f of fields)` 遍历函数得到空集合，**弹窗是空白的**（训练复盘、编辑资源、发起异动、提交申诉、登记奖惩、推荐域三处等）→ 在 `formModal` 开头把函数 / Promise 取回数组；③ **知识树被 CSS 拉平**：`renderTree` 每层套一个新 `.tree`，而 `.tree > ul { padding-left: 0 }` 对每层生效，二三级回到同一竖线上成了 57 行平铺列表，`▸` 只是拼在名字前的文字点不动 → 改 `renderTree(nodes, depth)` + `.tree.sub`（缩进 20px、虚线引导线）+ 真折叠开关 `tw`（切 `.off`），并删掉 `trngov.js` 里恒为 `[]` 且从未使用的死代码 `const kn = (...).flat ? [] : []`，把复盘「关联知识点」与两处个人规划「目标知识点」改为按知识树缩进多选、提交前 `.map(Number)` 落 `trn_review.knowledge_ids`；④ **画像页「查看会员」下拉框被 `clear(box)` 连带清掉**（loading 与它同在一个 `box`），且条件 `!memberId && api.isAllScope()` 让绑了会员的全域角色根本不走建框分支 → 条件改为 `api.isAllScope()`、loading 独立 `loading.remove()`；另对 `solved / avgMastery / rating` 全 0 的账号补一句「没有答题记录，雷达图收成点属正常」的提示（全 0 是真没数据，不是生成失败） | **776 / 165 / 38 / 1332（均不变）** | **真实浏览器逐项实测**：复盘弹窗字段 0 → 10 且知识点多选渲染出 57 项；「全量重算」后 `window` 标记仍在（证明未整页刷新）+ toast「重算 29 人」留存；「生成推荐」弹窗字段 0 → 2；知识树 9 个 `.tree.sub`、子层 `padding-left: 20px`、点 `▾` 子树 `display: block → none → block`；画像切 memberId=1（张三 solved=199 / avg=52.3 / 48 轴）雷达张开；新建一级知识点后不刷新即上树（57 → 58，探针数据已清理回 57）。回归：冒烟 **58 段 1332 项 / 0 失败**、`uismoke.js` **5 身份 421 项 / 0 失败**（98/83/83/82/75，coach 段新增 15 项源码守护钉死四类问题）、`node --check` 全通过；探针与收集器为临时文件，用完即删未入库（详见第 8 节 v1.12 段与 11.37 / 11.38） |
 
 
 ### 12.2 功能板块明细（主题 4 集训 15 项 + 主题 5 赛事 11 项 + v1.4.1 复检批次 + 主题 6 非 XCPC 报名 10 项 + 主题 7 暑假集训 21 项 + 主题 8 组队治理 8 项 + 主题 9 XCPC 8 项 + 主题 10 性格与协作 8 项 + 各 1 个边界视图）
@@ -1912,3 +1947,6 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 14. **业务差异优先做成数据，而不是代码**：新增一场比赛的正确动作是配 `reg_mode / division_config / min·max_members / allow_waitlist / need_trip_approve / remind_days / ct_form_field` 七项，不新增迁移、不新增路由、不加 `if (contest.name === '蓝桥杯')` 分支。一旦有人开始按比赛名字写分支，FR-NXC-001~004 的合并就白做了——这条是 4.9 节设计取舍的第一条，也是本批最容易在后续维护里被破坏的地方。
 15. **SQLite 表达式索引导出 MySQL DDL 必须重导并自检**：`uq_cttscore` 这类含 `IFNULL` 的唯一索引，镜像到 MySQL 时既要剥掉重复括号外壳、又要保留反引号列名（`read_timeout` 等保留字列名不加引号会直接语法错），两处回归都在 v1.5 才暴露（v1.4.1 的 46 条索引恰好都绕过了）。凡改动迁移，必须重跑 `node test/mysql-ddl.js` 并确认末行「括号不配对索引语句」为 0。
 16. **演示数据涉及个人证件信息时一律合成占位**：本批新增的身份证号用 `42010120050101+序号+校验位`、手机号用 `1380000xxxx`，段内注释写明「合成占位，不含真实个人信息」；这条与第 6 条化名约定并列，属于对外提交前的强制检查项。
+17. **写操作成功后一律 `softRefresh()`，禁止 `location.reload()`**：toast 挂在 `#toast-root` 上 2.4 秒自毁，整页刷新会在它出现的前一毫秒把 DOM 连提示一起销毁，用户体感就是「点了没反应」；同时刷新还会丢掉页签选中态与滚动位置。v1.12 之前全站有 41 处 reload（campgov 5 / content 9 / core 1 / events 2 / intel 8 / people 7 / trngov 9），已全部收敛，并由 `test/uismoke.js` 的源码守护断言「视图目录里 `location.reload(` 残留为 0、`softRefresh` 调用点 ≥40 且调用者都已命名导入」钉住——新增 reload 会直接把前端验收跑红。
+18. **`formModal` 的 `fields` 与 `options` 都允许异步（函数 / Promise），调用方不要再自己 await**：v1.12 查出全站 23 处写成 `fields: async () => [...]`，而旧 `formModal` 直接 `for (const f of fields)` 遍历函数 → 弹窗渲染成空白，「点了没反应」的第二类根因就是这么来的。约定：装配弹窗时统一 `await` 一次（`listView` 的 `create.fields` 也是同一套语义），字段内部要异步数据请写在 `options` 里交给 `formModal`；新增表单入口后，**必须在浏览器里真点一次确认字段渲染出来**，冒烟与 uismoke 都不覆盖这一步（垫片不执行真实点击）。
+19. **树形 / 图表类组件要防「结构性空渲染」**：`.tree > ul { padding-left: 0 }` 对每一层都生效，把二三级拉回同一竖线，57 个节点看起来就是平铺列表；能力雷达在 `solved / avgMastery / rating` 全为 0 时多边形收成中心点，跟「坏了」无法区分。约定：层级组件的缩进样式必须带层深限定（本批用 `.tree.sub`），统计图为零值时必须显式给出「为什么是空的、怎么做才会有」的提示，且这类判断要写成源码守护断言而不是靠人眼。

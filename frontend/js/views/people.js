@@ -1,6 +1,6 @@
 /** W1–W4：会员档案、招新流程、异动与申诉、组织架构、电子会员证 */
 import * as api from '../api.js';
-import { h, card, table, badge, statusBadge, kv, modal, formModal, confirmBox, toast, pager, listView, flowBar, barList } from '../ui.js';
+import { h, card, table, badge, statusBadge, kv, modal, formModal, confirmBox, toast, pager, listView, flowBar, barList, softRefresh } from '../ui.js';
 
 let deptCache = null;
 const depts = async () => (deptCache = deptCache || await api.get('/depts'));
@@ -289,18 +289,18 @@ const org = async () => {
           { name: 'name', label: '名称', required: true, value: r.name }, { name: 'code', label: '编码', value: r.code },
           { name: 'duty', label: '职责', full: true, value: r.duty },
           { name: 'leader_member_id', label: '负责人会员 id', type: 'number', value: r.leader_member_id }],
-        onSubmit: async (v) => { await api.patch(`/depts/${r.id}`, v); toast('已保存', 'ok'); location.reload(); } }) }) : null,
-        api.can('org:manage') ? h('button', { class: 'btn btn-sm danger', text: '停用', onclick: () => confirmBox(`停用部门「${r.name}」？在编会员需先调整。`, async () => { await api.del(`/depts/${r.id}`); location.reload(); }, 'danger') }) : null) },
+        onSubmit: async (v) => { await api.patch(`/depts/${r.id}`, v); toast('已保存', 'ok'); softRefresh(); } }) }) : null,
+        api.can('org:manage') ? h('button', { class: 'btn btn-sm danger', text: '停用', onclick: () => confirmBox(`停用部门「${r.name}」？在编会员需先调整。`, async () => { await api.del(`/depts/${r.id}`); softRefresh(); }, 'danger') }) : null) },
     ], ds), { actions: api.can('org:manage') ? h('button', { class: 'btn primary btn-sm', text: '+ 新建部门', onclick: () => formModal({ title: '新建部门', fields: [
       { name: 'name', label: '名称', required: true }, { name: 'code', label: '编码' },
       { name: 'duty', label: '职责', full: true }, { name: 'leader_member_id', label: '负责人会员 id', type: 'number' }],
-    onSubmit: async (v) => { await api.post('/depts', v); location.reload(); } }) }) : null }),
+    onSubmit: async (v) => { await api.post('/depts', v); softRefresh(); } }) }) : null }),
     h('div', { class: 'grid g2' },
       card('岗位字典', table([{ label: '编码', key: 'code' }, { label: '岗位', key: 'name' }, { label: '层级', key: 'level', align: 'right' }, { label: '职责', key: 'duty', nowrap: false }], ps),
         { actions: api.can('org:manage') ? h('button', { class: 'btn btn-sm', text: '+ 岗位', onclick: () => formModal({ title: '新增岗位', fields: [
           { name: 'code', label: '编码', required: true }, { name: 'name', label: '名称', required: true },
           { name: 'level', label: '层级', type: 'number', value: 2 }, { name: 'duty', label: '职责', full: true }],
-        onSubmit: async (v) => { await api.post('/positions', v); location.reload(); } }) }) : null }),
+        onSubmit: async (v) => { await api.post('/positions', v); softRefresh(); } }) }) : null }),
       card('届次（换届周期）', table([
         { label: '届次', key: 'term_code' }, { label: '起止', get: (r) => `${r.start_at} ~ ${r.end_at}` },
         { label: '状态', get: (r) => statusBadge(r.status, r.status === 'current' ? '现任' : r.status === 'closed' ? '已完结' : '未开始') },
@@ -308,7 +308,7 @@ const org = async () => {
       { actions: api.can('org:manage') ? h('button', { class: 'btn btn-sm', text: '+ 新一届', onclick: () => formModal({ title: '新增届次', fields: [
         { name: 'term_code', label: '届次编码', required: true, placeholder: '2027-2028年度' }, { name: 'year', label: '年度', placeholder: '2027-2028' },
         { name: 'start_at', label: '起始', type: 'date' }, { name: 'end_at', label: '截止', type: 'date' }],
-      onSubmit: async (v) => { await api.post('/terms', v); location.reload(); } }) }) : null })),
+      onSubmit: async (v) => { await api.post('/terms', v); softRefresh(); } }) }) : null })),
     listView({ title: '任命与交接', pageSize: 10,
       desc: '任免留痕；交接时登记物资/账号移交，避免「人走号丢」。',
       fetch: (q) => api.get('/appointments', q),
@@ -322,13 +322,13 @@ const org = async () => {
         { name: 'position_code', label: '岗位', type: 'select', required: true, options: ps.map((p) => ({ value: p.code, label: p.name })) },
         { name: 'dept_id', label: '部门', type: 'select', options: ds.map((d) => ({ value: d.id, label: d.name })) },
         { name: 'term_code', label: '届次', type: 'select', options: ts.map((t) => ({ value: t.term_code, label: t.term_code })) }],
-      onSubmit: async (v) => { await api.post('/appointments', v); location.reload(); } }) }) : null),
+      onSubmit: async (v) => { await api.post('/appointments', v); softRefresh(); } }) }) : null),
       () => (api.can('org:handover') ? h('button', { class: 'btn', text: '交接', onclick: () => formModal({ title: '换届交接登记', fields: [
         { name: 'from_member_id', label: '移交人 id', type: 'number', required: true },
         { name: 'to_member_id', label: '接收人 id', type: 'number', required: true },
         { name: 'position_code', label: '岗位', type: 'select', options: ps.map((p) => ({ value: p.code, label: p.name })) },
         { name: 'items', label: '移交清单', full: true, placeholder: '公众号管理员、OJ 管理账号、物资钥匙…' }],
-      onSubmit: async (v) => { await api.post('/appointments/handover', v); toast('交接已登记', 'ok'); location.reload(); } }) }) : null)] }) );
+      onSubmit: async (v) => { await api.post('/appointments/handover', v); toast('交接已登记', 'ok'); softRefresh(); } }) }) : null)] }) );
 };
 
 /* ------------------------------------------------------------ 电子会员证 */

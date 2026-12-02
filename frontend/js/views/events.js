@@ -1,6 +1,6 @@
 /** W7–W8：寒暑假集训、组队、竞赛与报名、报销台账 */
 import * as api from '../api.js';
-import { h, clear, card, table, badge, statusBadge, kv, modal, formModal, confirmBox, toast, pager, listView, flowBar } from '../ui.js';
+import { h, clear, card, table, badge, statusBadge, kv, modal, formModal, confirmBox, toast, pager, listView, flowBar, softRefresh } from '../ui.js';
 import { teamTrainingBox } from './trngov.js';
 
 /* ------------------------------------------------------------------ 集训 */
@@ -40,7 +40,7 @@ const camps = async () => {
         { name: 'on_campus', label: '是否留校集训', type: 'checkbox', value: true, hint: '留校需家长知情同意书' },
         { name: 'teacher_member_id', label: '负责老师会员 id', type: 'number' },
         { name: 'goal', label: '训练目标', full: true }],
-      body: async (v) => { const d = await api.post('/camps', v); toast(`已建营，并派生训练计划 #${d.planId}`, 'ok'); location.reload(); return d; } },
+      body: async (v) => { const d = await api.post('/camps', v); toast(`已建营，并派生训练计划 #${d.planId}`, 'ok'); softRefresh(); return d; } },
     }));
 };
 
@@ -304,7 +304,7 @@ async function contestDetail(row) {
       { label: 'ID', key: 'id', align: 'right' }, { label: '队伍', key: 'team_name' }, { label: '个人', key: 'member_name' },
       { label: '费用', get: (r) => `¥${r.fee_amount}` }, { label: '缴费', get: (r) => (r.fee_paid ? badge('已缴', 'ok') : badge('未缴', 'danger')) },
       { label: '票据', key: 'voucher_no' }, { label: '状态', get: (r) => statusBadge(r.apply_status, { pending: '待审', approved: '已通过', rejected: '已驳回' }[r.apply_status] || r.apply_status) },
-      { label: '操作', get: (r) => (r.apply_status === 'pending' && api.can('ct:approve') ? h('button', { class: 'btn btn-sm', text: '审批', onclick: async () => { await api.post(`/contests/registrations/${r.id}/approve`, { pass: true }); location.reload(); } }) : '-') }],
+      { label: '操作', get: (r) => (r.apply_status === 'pending' && api.can('ct:approve') ? h('button', { class: 'btn btn-sm', text: '审批', onclick: async () => { await api.post(`/contests/registrations/${r.id}/approve`, { pass: true }); softRefresh(); } }) : '-') }],
       d.registrations || [])));
     box.appendChild(card('成绩', table([
       { label: '名次', key: 'rank_no', align: 'right' }, { label: '队伍', key: 'team_name' }, { label: '解题数', key: 'solved_count', align: 'right' },

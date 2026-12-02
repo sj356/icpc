@@ -1,34 +1,44 @@
 /** W9：能力画像与推荐、考核与综测、报表导出 */
 import * as api from '../api.js';
-import { h, clear, card, table, badge, statusBadge, kv, modal, formModal, confirmBox, toast, pager, listView, radarChart, barList, lineChart, statCards } from '../ui.js';
+import { h, clear, card, table, badge, statusBadge, kv, modal, formModal, confirmBox, toast, pager, listView, radarChart, barList, lineChart, statCards, softRefresh } from '../ui.js';
 
 /* ------------------------------------------------------------ 能力画像 */
 
 const profile = async (query) => {
   let memberId = query.memberId || api.store.me.memberId;
   let picker = null;
-  if (!memberId && api.isAllScope()) {
+  /* 原来只有「账号没绑会员」才给下拉框：王老师这种既绑了会员又是管理员的账号就永远只能看自己那份全 0 的图，
+     看上去跟「生成不了」一模一样。数据范围是全域的角色，一律给切换入口。 */
+  if (api.isAllScope()) {
     const ms = await api.get('/members', { size: 200, member_status: 'active' });
-    memberId = (ms.list[0] || {}).id;
-    picker = h('select', {
-      onchange: (e) => { location.hash = '#/profile?memberId=' + e.target.value; },
-    }, ms.list.map((m) => h('option', { value: m.id, text: `${m.name}（${m.code}）`, selected: m.id === memberId })));
+    if (ms.list.length) {
+      if (!memberId) memberId = ms.list[0].id;
+      picker = h('select', {
+        onchange: (e) => { location.hash = '#/profile?memberId=' + e.target.value; },
+      }, ms.list.map((m) => h('option', { value: m.id, text: `${m.name}（${m.code}）`, selected: String(m.id) === String(memberId) })));
+    }
   }
   const box = h('div', {}, picker ? h('div', { class: 'bar', style: 'margin-bottom:10px' }, h('b', { text: '查看会员：' }), picker,
-    h('span', { class: 'muted', text: '管理员/老师可切换查看任意会员画像；会员本人只看自己。' })) : null,
-    h('div', { class: 'bar' }, h('span', { class: 'spin' }), ' 生成画像…'));
+    h('span', { class: 'muted', text: '管理员/老师可切换查看任意会员画像；会员本人只看自己。' })) : null);
+  /* 原来这里把「加载中」和上面的下拉框塞在同一个 box 里，随后 clear(box) 一起清掉——
+     结果 loading 消失的同时「查看会员」也没了，谁都只能看到自己绑定的那份画像。 */
+  const loading = h('div', { class: 'bar' }, h('span', { class: 'spin' }), ' 生成画像…');
+  box.appendChild(loading);
   let data = null;
   try { data = await api.get('/profile/radar', { memberId }); } catch (e) { data = { error: e.message }; }
-  clear(box);
+  loading.remove();
   if (data.error) { box.appendChild(h('div', { class: 'note', text: '画像不可用：' + data.error + '（该账号可能未绑定会员，可用管理员身份指定 memberId）' })); return box; }
+  /* 画像算成功了但一个点都画不出来：这个账号名下确实没有答题与训练成绩，全 0 的雷达图看起来像坏了，所以这里补一句人话 */
+  const noData = !(Number(data.solved) > 0) && !(Number(data.avgMastery) > 0) && !(Number(data.rating) > 0);
 
   box.appendChild(h('div', { class: 'grid g2' },
     card(`能力雷达 · ${data.member.name}（${data.member.code}）`, [
       radarChart(data.axes),
+      noData ? h('div', { class: 'note', style: 'margin:6px 0', text: '这个账号还没有答题记录和训练成绩，所以各维度掌握度都是 0，雷达图收成一个点属于正常现象（不是生成失败）。等会员做过题、导入过训练成绩之后，点下面的「重算本人画像」就会张开；想看有数据的样例，用上方「查看会员」切一位正式队员即可。' }) : null,
       h('div', { class: 'bar', style: 'justify-content:center' },
         badge('rating ' + (data.rating || '-')), badge('累计通过 ' + data.solved), badge('平均掌握度 ' + data.avgMastery, 'info')),
       api.can('pf:recompute') ? h('div', { class: 'bar', style: 'margin-top:8px;justify-content:center' },
-        h('button', { class: 'btn btn-sm', text: '重算本人画像', onclick: async () => { await api.post('/profile/capability/recompute', { member_ids: [data.member.id] }); toast('已重算', 'ok'); location.reload(); } }),
+        h('button', { class: 'btn btn-sm', text: '重算本人画像', onclick: async () => { await api.post('/profile/capability/recompute', { member_ids: [data.member.id] }); toast('已重算', 'ok'); softRefresh(); } }),
         h('button', { class: 'btn btn-sm', text: '全量重算', onclick: async () => { const d = await api.post('/profile/capability/recompute', {}); toast(`重算 ${d.count} 人`, 'ok'); } })) : null]),
     card('强项 / 薄弱点（推荐依据，可解释）', [
       h('div', { class: 'note', text: '掌握度 = 正确率 60% + 知识点覆盖 40%；数据来自训练成绩导入与任务完成情况，不采集课堂监控等额外数据。' }),
@@ -61,7 +71,7 @@ const profile = async (query) => {
         () => (api.can('pf:recommend') ? h('button', { class: 'btn primary', text: '生成推荐', onclick: () => formModal({ title: '生成个性化推荐', fields: [
           { name: 'member_id', label: '会员 id', type: 'number', value: memberId, required: true },
           { name: 'count', label: '推荐题数', type: 'number', value: 5, hint: '上限 20' }],
-        onSubmit: async (v) => { const d = await api.post('/profile/recommend/generate', v); toast(`生成 ${d.list.length} 条（依据：${d.weakPoints.map((w) => w.name).join('/')}）`, 'ok'); location.reload(); } }) }) : null),
+        onSubmit: async (v) => { const d = await api.post('/profile/recommend/generate', v); toast(`生成 ${d.list.length} 条（依据：${d.weakPoints.map((w) => w.name).join('/')}）`, 'ok'); softRefresh(); } }) }) : null),
         () => h('button', { class: 'btn', text: 'MBTI 测评（不参与录取）', onclick: mbtiBox }),
       ],
     })));
@@ -101,7 +111,7 @@ const assessment = async () => {
           { name: 'season', label: '赛季权重', type: 'number', step: '0.01', value: (r.weights || {}).season },
           { name: 'pass_line', label: '达标线', type: 'number', value: r.pass_line },
           { name: 'public_days', label: '公示天数', type: 'number', value: r.public_days }],
-        onSubmit: async (v) => { await api.patch(`/asm/rules/${r.id}`, { weights: { attendance: v.attendance, task: v.task, monthly: v.monthly, season: v.season }, pass_line: v.pass_line, public_days: v.public_days }); toast('已保存', 'ok'); location.reload(); } }) }) : null) }],
+        onSubmit: async (v) => { await api.patch(`/asm/rules/${r.id}`, { weights: { attendance: v.attendance, task: v.task, monthly: v.monthly, season: v.season }, pass_line: v.pass_line, public_days: v.public_days }); toast('已保存', 'ok'); softRefresh(); } }) }) : null) }],
         rules),
       h('div', { class: 'note', style: 'margin-top:8px', text: '结果映射：≥85 转正(promote) / 60-85 保持(keep) / 50-60 进观察(observe) / <50 劝退或除名建议，均须人工复核后公示。' })]),
     await (async () => {
@@ -166,8 +176,8 @@ const assessment = async () => {
           () => (api.can('asm:calculate') ? h('button', { class: 'btn primary', text: '批量自动算分', onclick: () => formModal({ title: '批量算分', fields: [
             { name: 'rule_id', label: '使用规则', type: 'select', required: true, options: rules.map((r) => ({ value: r.id, label: `${r.name}（${r.term_code}）` })) },
             { name: 'member_ids', label: '指定会员 id（留空全部在会）', full: true }],
-          onSubmit: async (v) => { if (v.member_ids) v.member_ids = String(v.member_ids).split(',').map(Number).filter(Boolean); const d = await api.post('/asm/records/calculate', v); toast(`已算分 ${d.count} 人`, 'ok'); location.reload(); } }) }) : null),
-          () => (api.can('asm:publish') ? h('button', { class: 'btn', text: '公示（含异议期）', onclick: () => confirmBox('公示后会员可查看结果并在异议期内申诉，确认执行？', async () => { const d = await api.post('/asm/records/publish', { days: 3 }); toast(`已公示 ${d.count} 条，触达 ${d.touched} 人`, 'ok'); location.reload(); }) }) : null),
+          onSubmit: async (v) => { if (v.member_ids) v.member_ids = String(v.member_ids).split(',').map(Number).filter(Boolean); const d = await api.post('/asm/records/calculate', v); toast(`已算分 ${d.count} 人`, 'ok'); softRefresh(); } }) }) : null),
+          () => (api.can('asm:publish') ? h('button', { class: 'btn', text: '公示（含异议期）', onclick: () => confirmBox('公示后会员可查看结果并在异议期内申诉，确认执行？', async () => { const d = await api.post('/asm/records/publish', { days: 3 }); toast(`已公示 ${d.count} 条，触达 ${d.touched} 人`, 'ok'); softRefresh(); }) }) : null),
           () => h('button', { class: 'btn', text: '导出综测清单', onclick: () => api.download('/asm/composite-export', {}) }),
         ],
       }),
@@ -217,7 +227,7 @@ const assessment = async () => {
             { name: 'in_composite_eval', label: '计入综测', type: 'checkbox', value: true },
             { name: 'evidence', label: '佐证材料', full: true, hint: '获奖需证书编号/公示链接' }],
           body: async (v) => { v.in_composite_eval = v.in_composite_eval ? 1 : 0; return api.post('/asm/reward-punish', v); } },
-          toolbar: [() => (api.can('asm:rp:review') ? h('button', { class: 'btn', text: '归档本学期', onclick: () => confirmBox('归档后不可再调整（需走申诉），确认？', async () => { const d = await api.post('/asm/reward-punish/archive', {}); toast(`已归档 ${d.archived} 条`, 'ok'); location.reload(); }) }) : null)],
+          toolbar: [() => (api.can('asm:rp:review') ? h('button', { class: 'btn', text: '归档本学期', onclick: () => confirmBox('归档后不可再调整（需走申诉），确认？', async () => { const d = await api.post('/asm/reward-punish/archive', {}); toast(`已归档 ${d.archived} 条`, 'ok'); softRefresh(); }) }) : null)],
         }),
         listView({ title: '学期注册（自动识别失联/毕业）', pageSize: 8,
           desc: '每学期要求会员确认在校状态；N 天未响应自动标记失联，毕业自动转荣誉会员（不删除档案）。',
@@ -230,7 +240,7 @@ const assessment = async () => {
           toolbar: [() => (api.can('asm:manage') ? h('button', { class: 'btn', text: '批量生成注册要求', onclick: () => formModal({ title: '学期注册', fields: [
             { name: 'term_code', label: '学期', required: true, placeholder: '2026-2027秋季学期' },
             { name: 'days', label: '响应期限(天)', type: 'number', value: 14 }],
-          onSubmit: async (v) => { const d = await api.post('/asm/registers/batch', v); toast(`生成 ${d.created} 条，标记失联 ${d.lost} 人`, 'ok'); location.reload(); } }) }) : null)] }),
+          onSubmit: async (v) => { const d = await api.post('/asm/registers/batch', v); toast(`生成 ${d.created} 条，标记失联 ${d.lost} 人`, 'ok'); softRefresh(); } }) }) : null)] }),
       )));
 };
 
@@ -276,6 +286,6 @@ function decideProbation(memberId, name, decision) {
   onSubmit: async (v) => {
     const r = await api.post(`/asm/probation/${memberId}/decide`, { decision, note: v.note, extend_days: v.extend_days });
     toast(r.changeId ? `已生成退会异动单 #${r.changeId}，等待审批` : '已处理并留痕', 'ok');
-    setTimeout(() => location.reload(), 600);
+    setTimeout(() => softRefresh(), 600);
   } });
 }

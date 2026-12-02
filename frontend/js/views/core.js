@@ -1,6 +1,6 @@
 /** W0/W10：工作台、消息中心、操作日志、账号与角色、接口地图 */
 import * as api from '../api.js';
-import { h, clear, card, table, badge, statusBadge, kv, formModal, toast, pager, listView } from '../ui.js';
+import { h, clear, card, table, badge, statusBadge, kv, formModal, toast, pager, listView, softRefresh } from '../ui.js';
 
 const dash = async () => {
   const d = await api.get('/reports/dashboard');
@@ -103,7 +103,7 @@ async function sendBox() {
       if (v.member_ids) v.member_ids = String(v.member_ids).split(',').map((x) => Number(x)).filter(Boolean);
       const r = await api.post('/notifications/send', v);
       toast(`已送达 ${r.touched !== undefined ? r.touched : r.created} 人`, 'ok');
-      location.reload();
+      softRefresh();
     },
   });
 }

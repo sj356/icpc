@@ -7,7 +7,7 @@
  * 教练/领队视角 #/campgov；学员视角 #/mycamp
  */
 import * as api from '../api.js';
-import { h, clear, card, table, badge, statusBadge, kv, modal, formModal, confirmBox, toast, statCards, barList } from '../ui.js';
+import { h, clear, card, table, badge, statusBadge, kv, modal, formModal, confirmBox, toast, statCards, barList, softRefresh } from '../ui.js';
 
 const pctv = (v) => (v === null || v === undefined || v === '' ? '-' : v + '%');
 const tone = (v, a = 90, b = 75) => (v === null || v === undefined || v === '' ? '' : (v >= a ? 'ok' : v >= b ? 'warn' : 'danger'));
@@ -549,7 +549,7 @@ function fromTemplate(t) {
       toast(`已建营 ${d.code}，课表平移生成 ${d.scheduleCount || d.created || 0} 节课`, 'ok');
       campCache = null;
       location.hash = '#/campgov';
-      setTimeout(() => location.reload(), 500);
+      setTimeout(() => softRefresh(), 500);
     },
   });
 }
@@ -1161,7 +1161,7 @@ const mycamp = async () => {
         { label: '回执', get: (r) => (r.need_ack ? badge(r.ack ? '已确认' : '待确认', r.ack ? 'ok' : 'danger') : '不需要') },
         { label: '操作', get: (r) => h('span', {},
           h('button', { class: 'btn btn-sm', text: '全文', onclick: () => modal({ title: r.title, wide: true, body: h('div', {}, kv([['营期', r.camp_name], ['发布', `${r.publisher} ${r.published_at || ''}`], ['级别', r.levelLabel]]), h('p', { style: 'white-space:pre-wrap', text: r.content })) }) }),
-          r.need_ack && !r.ack ? h('button', { class: 'btn btn-sm primary', style: 'margin-left:6px', text: '回执确认', onclick: () => api.post(`/camps/notices/${r.id}/ack`, {}).then(() => { toast('已确认', 'ok'); location.reload(); }) }) : null) },
+          r.need_ack && !r.ack ? h('button', { class: 'btn btn-sm primary', style: 'margin-left:6px', text: '回执确认', onclick: () => api.post(`/camps/notices/${r.id}/ack`, {}).then(() => { toast('已确认', 'ok'); softRefresh(); }) }) : null) },
       ], notices.list || []),
     ]),
     card('我的营内数据', rows.length ? table([
@@ -1204,10 +1204,10 @@ function myCampDetail(campId) {
       h('div', { class: 'bar', style: 'margin-top:10px' },
         h('button', { class: 'btn primary', text: '我要打卡（输入签到码）', onclick: () => checkinForm(campId) }),
         h('button', { class: 'btn', text: '写每日小结', onclick: () => dailyForm(campId, (at.dayCount || 1)) }),
-        h('button', { class: 'btn', text: '提交请假', onclick: () => leaveForm({ id: campId, reload: () => location.reload() }) }),
-        h('button', { class: 'btn', text: '安全报备', onclick: () => safetyForm({ id: campId, reload: () => location.reload() }) }),
+        h('button', { class: 'btn', text: '提交请假', onclick: () => leaveForm({ id: campId, reload: () => softRefresh() }) }),
+        h('button', { class: 'btn', text: '安全报备', onclick: () => safetyForm({ id: campId, reload: () => softRefresh() }) }),
         h('button', { class: 'btn', text: '课程反馈', onclick: () => fbForm(campId) }),
-        h('button', { class: 'btn', text: '补全应急/住宿信息', onclick: () => extraForm({ id: campId, reload: () => location.reload() },
+        h('button', { class: 'btn', text: '补全应急/住宿信息', onclick: () => extraForm({ id: campId, reload: () => softRefresh() },
           extra || { member_id: meId, name: api.store.me.name, live_type: 'dorm', join_status: 'pending' }, !api.can('camp:update')) }),
         h('button', { class: 'btn', text: '看本营资料', onclick: () => showCampResources(campId, c.name) })),
       mineDailies.length ? card('我提交过的小结', table([

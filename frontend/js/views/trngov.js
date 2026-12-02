@@ -5,7 +5,7 @@
  *   会员视角     #/mygrowth：我的预警、我的周规划、我的复盘、我的积分、补卡申请
  */
 import * as api from '../api.js';
-import { h, clear, card, table, badge, statusBadge, kv, modal, formModal, confirmBox, toast, listView, statCards, barList, tabs } from '../ui.js';
+import { h, clear, card, table, badge, statusBadge, kv, modal, formModal, confirmBox, toast, listView, statCards, barList, tabs, softRefresh } from '../ui.js';
 
 const pct = (v) => (v === null || v === undefined ? '-' : v + '%');
 const tone = (v, a = 80, b = 60) => (v >= a ? 'ok' : v >= b ? 'warn' : 'danger');
@@ -44,7 +44,7 @@ async function stageSummary(stage) {
     ? card('阶段滞后名单（前 8 人）', barList(s.lagards.slice(0, 8).map((r) => ({ label: `${r.name} ${r.done}/${r.total}`, value: r.rate })), { suffix: '%' }))
     : null;
   const bar = h('div', { class: 'bar', style: 'margin-top:12px' },
-    h('button', { class: 'btn primary', text: '归档该阶段', onclick: () => confirmBox('归档后阶段进入历史，任务仍可查看。确认归档？', async () => { await api.patch(`/training/stages/${stage.id}`, { status: 'archived' }); toast('已归档', 'ok'); location.reload(); }) }),
+    h('button', { class: 'btn primary', text: '归档该阶段', onclick: () => confirmBox('归档后阶段进入历史，任务仍可查看。确认归档？', async () => { await api.patch(`/training/stages/${stage.id}`, { status: 'archived' }); toast('已归档', 'ok'); softRefresh(); }) }),
     h('button', { class: 'btn', text: '导出阶段报表 CSV', onclick: () => api.download('/reports/export', { code: 'training_stage' }) }));
   modal({ title: `阶段小结：${s.name}`, wide: true, body: h('div', {}, cards, info, concl, lags, bar) });
 }
@@ -127,7 +127,7 @@ const alertTab = async () => h('div', {},
       { name: 'to_coach', label: '提醒教练/会长', type: 'checkbox', value: true },
       { name: 'remark', label: '备注', full: true }],
     body: (v) => api.post('/training/alerts/rules', { ...v, to_member: v.to_member ? 1 : 0, to_coach: v.to_coach ? 1 : 0 }) },
-    toolbar: [() => (api.can('trn:assign') ? h('button', { class: 'btn primary', text: '立即扫描并推送', onclick: () => runScan(false, () => location.reload()) }) : null),
+    toolbar: [() => (api.can('trn:assign') ? h('button', { class: 'btn primary', text: '立即扫描并推送', onclick: () => runScan(false, () => softRefresh()) }) : null),
       () => (api.can('trn:assign') ? h('button', { class: 'btn', text: '先试算不写库', onclick: () => runScan(true) }) : null)],
   }),
   listView({
@@ -235,7 +235,7 @@ const reviewTab = async () => h('div', {},
       { label: '全文', run: (row) => reviewBox(row) },
       { label: '点评', perm: 'trn:assign', show: (row) => row.status !== 'reviewed', run: (row, reload) => formModal({ title: '点评复盘：' + row.title, fields: [{ name: 'coach_note', label: '点评意见', required: true, full: true, placeholder: '指出关键问题并给出下一步练法' }], onSubmit: async (v) => { await api.post(`/training/reviews/${row.id}/review`, v); toast('已点评并通知本人', 'ok'); reload(); } }) },
     ],
-    toolbar: [() => (api.can('trn:do') ? h('button', { class: 'btn primary', text: '我来写一篇复盘', onclick: () => reviewForm(null, () => location.reload()) }) : null)],
+    toolbar: [() => (api.can('trn:do') ? h('button', { class: 'btn primary', text: '我来写一篇复盘', onclick: () => reviewForm(null, () => softRefresh()) }) : null)],
   }),
   await (async () => {
     const s = await api.get('/training/reviews/stats');
@@ -264,7 +264,7 @@ function reviewForm(row, reload) {
   formModal({ title: row ? '修改复盘' : '提交训练复盘', wide: true, fields: async () => {
     const tasks = (await api.get('/training/my/tasks', { size: 50 }).catch(() => ({ list: [] }))).list || [];
     const stages = (await api.get('/training/stages', { size: 20 }).catch(() => ({ list: [] }))).list || [];
-    const kn = (await api.get('/knowledge/tree').catch(() => [])).flat ? [] : [];
+    const kn = await knOptions();   // 知识树展平成缩进选项（原来这里是一行死代码，永远给空数组，导致复盘根本选不了知识点）
     return [
       { name: 'title', label: '标题', required: true, value: row ? row.title : '' },
       { name: 'kind', label: '复盘类型', type: 'select', options: api.dictOptions('review_kind'), value: row ? row.kind : 'task' },
@@ -274,9 +274,11 @@ function reviewForm(row, reload) {
       { name: 'content', label: '完成情况与收获', type: 'textarea', required: true, full: true, value: row ? row.content : '' },
       { name: 'mistakes', label: '失误原因', type: 'textarea', full: true, value: row ? row.mistakes : '', placeholder: '每行一条，或分号分隔' },
       { name: 'improvements', label: '改进措施', type: 'textarea', full: true, value: row ? row.improvements : '' },
+      { name: 'knowledge_ids', label: '关联知识点（按知识树选）', type: 'multiselect', options: kn, value: row ? JSON.parse(row.knowledge_ids || '[]') : [], full: true, hint: '缩进即层级；复盘看板的「高频薄弱知识点」就统计这个字段' },
       { name: 'problem_ids', label: '关联题目 id', full: true, value: row ? (row.problemIds || []).join(',') : '', hint: '逗号分隔；提交后可一键进错题本' }];
   }, onSubmit: async (v) => {
-    const body = { ...v, hours: Number(v.hours || 0), problem_ids: String(v.problem_ids || '').split(',').map((x) => Number(x)).filter(Boolean) };
+    const body = { ...v, hours: Number(v.hours || 0), problem_ids: String(v.problem_ids || '').split(',').map((x) => Number(x)).filter(Boolean), knowledge_ids: (v.knowledge_ids || []).map(Number) };
+    if (!body.knowledge_ids.length) delete body.knowledge_ids;
     if (!body.task_id) delete body.task_id;
     if (!body.stage_id) delete body.stage_id;
     if (!body.problem_ids.length) delete body.problem_ids;
@@ -369,7 +371,7 @@ async function autoTier() {
   confirmBox(`将按平台 rating 自动分层：主力 ${groups.main.length} 人、二队 ${groups.second.length} 人、梯队 ${groups.backup.length} 人、新秀 ${groups.rookie.length} 人。确认执行？`, async () => {
     let moved = 0;
     for (const [tier, ids] of Object.entries(groups)) { if (ids.length) moved += (await api.post('/training/tiers/batch', { member_ids: ids, tier })).moved || 0; }
-    toast(`分层完成，实际调整 ${moved} 人`, 'ok'); setTimeout(() => location.reload(), 700);
+    toast(`分层完成，实际调整 ${moved} 人`, 'ok'); setTimeout(() => softRefresh(), 700);
   });
 }
 
@@ -483,7 +485,7 @@ const pointTab = async () => h('div', {},
 
 async function calcPoints() {
   formModal({ title: '结算训练积分', fields: [{ name: 'period', label: '结算周期', value: api.store.me && api.store.me.scope === 'all' ? '' : '', hint: '留空使用当前学期；可填 2026-2027秋季学期' }, { name: 'scopeAll', label: '忽略周期，按全部历史记录算', type: 'checkbox' }],
-  onSubmit: async (v) => { const r = await api.post('/training/points/calc', { period: v.period || undefined, scopeAll: v.scopeAll ? 1 : 0 }); toast(`已结算 ${r.count} 人，第一名 ${r.list[0].name}（${r.list[0].total} 分）`, 'ok'); setTimeout(() => location.reload(), 800); } });
+  onSubmit: async (v) => { const r = await api.post('/training/points/calc', { period: v.period || undefined, scopeAll: v.scopeAll ? 1 : 0 }); toast(`已结算 ${r.count} 人，第一名 ${r.list[0].name}（${r.list[0].total} 分）`, 'ok'); setTimeout(() => softRefresh(), 800); } });
 }
 
 /* ---------------------------------------------------- 功能⑪ 队伍合练看板 */
@@ -554,8 +556,8 @@ const mygrowth = async () => tabs([
         { name: 'target_count', label: '目标题量', type: 'number', required: true, value: row.target_count },
         { name: 'hour_count', label: '目标时长(小时)', type: 'number', required: true, value: row.hour_count },
         { name: 'goal', label: '目标描述', full: true, value: row.goal || '' },
-        { name: 'knowledge_ids', label: '目标知识点 id（逗号分隔）', full: true, value: (row.knowledge_ids || []).join(',') }],
-      onSubmit: async (v) => { await api.patch(`/training/personal/${row.id}`, { ...v, knowledge_ids: String(v.knowledge_ids || '').split(',').map((x) => Number(x)).filter(Boolean) }); toast('已保存新版本', 'ok'); reload(); } }) },
+        { name: 'knowledge_ids', label: '目标知识点（按知识树选）', type: 'multiselect', options: knOptions(), value: row.knowledge_ids || [], full: true }],
+      onSubmit: async (v) => { await api.patch(`/training/personal/${row.id}`, { ...v, knowledge_ids: (v.knowledge_ids || []).map(Number) }); toast('已保存新版本', 'ok'); reload(); } }) },
       { label: '留痕', run: (row) => historyBox(row) },
     ],
     toolbar: [() => h('button', { class: 'btn primary', text: '制定本周规划', onclick: () => formModal({ title: '本周训练规划', fields: [
@@ -563,8 +565,8 @@ const mygrowth = async () => tabs([
       { name: 'target_count', label: '目标题量', type: 'number', required: true, value: 15 },
       { name: 'hour_count', label: '目标时长(小时)', type: 'number', required: true, value: 12 },
       { name: 'goal', label: '目标描述', full: true, placeholder: '例：把背包类 DP 吃透，本周错题清零' },
-      { name: 'knowledge_ids', label: '目标知识点 id（逗号分隔）', full: true }],
-    onSubmit: async (v) => { const r = await api.post('/training/personal', { ...v, knowledge_ids: String(v.knowledge_ids || '').split(',').map((x) => Number(x)).filter(Boolean) }); toast(`已保存（第 ${r.revision} 版）`, 'ok'); location.reload(); } }) })],
+      { name: 'knowledge_ids', label: '目标知识点（按知识树选）', type: 'multiselect', options: knOptions(), full: true }],
+    onSubmit: async (v) => { const r = await api.post('/training/personal', { ...v, knowledge_ids: (v.knowledge_ids || []).map(Number) }); toast(`已保存（第 ${r.revision} 版）`, 'ok'); softRefresh(); } }) })],
   }) },
   { key: 'review', label: '我的复盘', render: async () => {
     const d = await api.get('/training/reviews/my');
@@ -586,7 +588,7 @@ const mygrowth = async () => tabs([
         { label: '修改', show: (row) => row.status !== 'reviewed', run: (row, reload) => reviewForm(row, reload) },
         { label: '删除', confirm: '确认删除这篇复盘？', run: (row, reload) => api.del(`/training/reviews/${row.id}`).then(() => { toast('已删除', 'ok'); reload(); }) },
       ],
-      toolbar: [() => h('button', { class: 'btn primary', text: '写复盘', onclick: () => reviewForm(null, () => location.reload()) })],
+      toolbar: [() => h('button', { class: 'btn primary', text: '写复盘', onclick: () => reviewForm(null, () => softRefresh()) })],
     }));
   } },
   { key: 'makeup', label: '补卡申请', render: async () => {
@@ -597,7 +599,7 @@ const mygrowth = async () => tabs([
           { name: 'checkin_date', label: '要补的日期', type: 'date', required: true },
           { name: 'want_status', label: '申请补为', type: 'select', required: true, options: api.dictOptions('checkin_status'), value: 'present' },
           { name: 'reason', label: '事由（教练据此审批）', type: 'textarea', required: true, full: true, placeholder: '例：11 月 25 日代表学校参加数学建模竞赛，附通知截图' }],
-        onSubmit: async (v) => { await api.post('/training/checkin/apply', v); toast('已提交，等待部长或教练审批', 'ok'); setTimeout(() => location.reload(), 700); } }) })]),
+        onSubmit: async (v) => { await api.post('/training/checkin/apply', v); toast('已提交，等待部长或教练审批', 'ok'); setTimeout(() => softRefresh(), 700); } }) })]),
       card('我的打卡记录（近 30 条）', table([
         { label: '日期', key: 'checkin_date' },
         { label: '类型', get: (r) => badge(api.dictLabel('task_type', r.checkin_type), 'muted') },
@@ -633,7 +635,7 @@ function mySubmit(a) {
   onSubmit: async (v) => {
     const body = { ...v, failed_problem_ids: String(v.failed_problem_ids || '').split(',').map((x) => Number(x)).filter(Boolean) };
     const r = await api.post(`/training/assignments/${a.id}/submit`, body);
-    toast(r.wrongAdded ? `已登记，${r.wrongAdded} 题自动进错题本` : '已登记', 'ok'); setTimeout(() => location.reload(), 700);
+    toast(r.wrongAdded ? `已登记，${r.wrongAdded} 题自动进错题本` : '已登记', 'ok'); setTimeout(() => softRefresh(), 700);
   } });
 }
 

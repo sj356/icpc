@@ -1,6 +1,6 @@
 /** W5–W6：知识点体系、题库与审核、训练计划与任务、我的训练、打卡与成绩 */
 import * as api from '../api.js';
-import { h, clear, card, table, badge, statusBadge, kv, modal, formModal, confirmBox, toast, pager, listView, barList, flowBar } from '../ui.js';
+import { h, clear, card, table, badge, statusBadge, kv, modal, formModal, confirmBox, toast, pager, listView, barList, flowBar, softRefresh } from '../ui.js';
 
 /* -------------------------------------------------------------- 知识点体系 */
 
@@ -9,15 +9,21 @@ const knowledge = async () => {
   const box = h('div', { class: 'grid g2' });
   let selected = null;
 
-  const renderTree = (nodes) => h('div', { class: 'tree' }, h('ul', {}, nodes.map((n) => h('li', {},
-    h('div', { class: 'tn', onclick: () => select(n) },
-      h('span', { text: (n.children && n.children.length ? '▸ ' : '· ') + n.name }),
+  const renderTree = (nodes, depth = 1) => h('div', { class: 'tree' + (depth > 1 ? ' sub' : '') }, h('ul', {}, nodes.map((n) => {
+    /* 原来每层都套一个新 .tree，而 CSS 里 .tree > ul { padding-left:0 } 对所有层级生效，二三级被拉回跟一级同一条竖线，
+       看上去就是一张大平铺列表；那个 ▸ 也只是文字，点不动。现在 tw 是折叠开关，kids 是子树，缩进引导线交给 CSS。 */
+    const kids = n.children && n.children.length ? renderTree(n.children, depth + 1) : null;
+    const tw = h('span', { class: 'tw', text: kids ? '▾' : '·' });
+    if (kids) tw.onclick = (e) => { e.stopPropagation(); const off = kids.classList.toggle('off'); tw.textContent = off ? '▸' : '▾'; };
+    return h('li', {},
+    h('div', { class: 'tn lv' + (n.level || 1), onclick: () => select(n) },
+      tw, h('span', { class: 'nm', text: n.name }),
       h('span', { class: 'c', text: `${n.problemCount || 0} 题` }),
       n.status === 'disabled' ? badge('已停用', 'muted') : null,
       api.can('qb:knowledge') ? h('span', { class: 'bar', style: 'margin-left:auto' },
         h('button', { class: 'btn btn-sm', text: '子', onclick: (e) => { e.stopPropagation(); knForm({ parent_id: n.id, level: (n.level || 1) + 1 }); } })
       ) : null),
-    n.children && n.children.length ? renderTree(n.children) : null))));
+      kids); })));
 
   async function select(n) {
     selected = n;
@@ -219,7 +225,7 @@ const problems = async () => listView({
     () => (api.can('qb:export') ? h('button', { class: 'btn', text: '导出 CSV', onclick: () => api.download('/problems/export', {}) }) : null),
     () => h('button', { class: 'btn', text: '批量导入', onclick: () => formModal({ title: '批量导入题目（JSON 数组）', wide: true, fields: [
       { name: 'rows', label: '内容', type: 'json', required: true, full: true, value: [{ title: '示例·最短路', difficulty: '3', origin: 'Codeforces', statement: '…' }] }],
-    onSubmit: async (v) => { const r = await api.post('/problems/batch', { rows: v.rows }); toast(`新增 ${r.created}，跳过 ${r.skipped} 重复`, 'ok'); location.reload(); } }) }),
+    onSubmit: async (v) => { const r = await api.post('/problems/batch', { rows: v.rows }); toast(`新增 ${r.created}，跳过 ${r.skipped} 重复`, 'ok'); softRefresh(); } }) }),
   ],
 });
 
@@ -265,13 +271,13 @@ const problemDetail = (row) => {
         { name: 'lang', label: '语言', type: 'select', options: [{ value: 'C++', label: 'C++' }, { value: 'Java', label: 'Java' }, { value: 'Python', label: 'Python' }] },
         { name: 'complexity', label: '复杂度', placeholder: 'O(n log n)' },
         { name: 'content', label: '代码/思路', type: 'textarea', required: true, full: true }],
-      onSubmit: async (v) => { await api.post(`/problems/${row.id}/solutions`, v); location.reload(); } }) }) : null),
+      onSubmit: async (v) => { await api.post(`/problems/${row.id}/solutions`, v); softRefresh(); } }) }) : null),
       table([{ label: '作者', key: 'author' }, { label: '语言', key: 'lang' }, { label: '复杂度', key: 'complexity' },
         { label: '赞', key: 'likes', align: 'right' }, { label: '状态', get: (r) => statusBadge(r.status, r.status === 'adopted' ? '已采纳' : r.status === 'pending' ? '待审' : '未采纳') },
         { label: '代码', get: (r) => h('pre', { class: 'mono', style: 'max-height:120px;overflow:auto', text: r.content }) },
         { label: '操作', get: (r) => h('div', { class: 'bar' },
-          h('button', { class: 'btn btn-sm', text: '👍', onclick: async () => { await api.post(`/solutions/${r.id}/like`, {}); location.reload(); } }),
-          api.can('qb:review') && r.status !== 'adopted' ? h('button', { class: 'btn btn-sm', text: '采纳', onclick: async () => { await api.post(`/solutions/${r.id}/adopt`, {}); location.reload(); } }) : null) }],
+          h('button', { class: 'btn btn-sm', text: '👍', onclick: async () => { await api.post(`/solutions/${r.id}/like`, {}); softRefresh(); } }),
+          api.can('qb:review') && r.status !== 'adopted' ? h('button', { class: 'btn btn-sm', text: '采纳', onclick: async () => { await api.post(`/solutions/${r.id}/adopt`, {}); softRefresh(); } }) : null) }],
         p.solutions || [])]));
   const ext = h('div', {}, h('div', { class: 'bar' }, h('span', { class: 'spin' }), ' 加载版本 / 测试用例…'));
   box.appendChild(card('题目治理：版本历史 · 测试用例 · 收藏 · 纠错反馈', ext, { sub: '对应主题讨论 2：版本管理 25/47、测试用例 8/47、收藏 24/47、纠错反馈 5/47' }));
@@ -477,8 +483,8 @@ const training = async (query) => {
         { name: 'plan_id', label: '所属计划', type: 'select', options: plans.list.map((p) => ({ value: p.id, label: p.name })) },
         { name: 'stage_id', label: '所属阶段', type: 'select', options: stages.map((s) => ({ value: s.id, label: s.name })) },
         { name: 'publish_at', label: '定时下发', full: true, placeholder: 'YYYY-MM-DD HH:MM:SS，留空=立即发布' }],
-      onSubmit: async (v) => { const r = await api.post(`/training/task-templates/${v.tpl}/apply`, { plan_id: v.plan_id, stage_id: v.stage_id, title: v.title, publish_at: v.publish_at || null }); toast(`已生成任务 ${r.code}（${r.itemCount} 题，${r.status === 'scheduled' ? '将于 ' + r.publish_at + ' 自动下发' : '已发布'}）`, 'ok'); location.reload(); } }) }) : null),
-        () => (api.can('trn:assign') ? h('button', { class: 'btn', text: '扫描待下发任务', onclick: async () => { const r = await api.post('/training/tasks/publish-due', {}); toast(r.published ? `已自动下发 ${r.published} 个任务` : '当前没有到点的定时任务', r.published ? 'ok' : 'info'); location.reload(); } }) : null)],
+      onSubmit: async (v) => { const r = await api.post(`/training/task-templates/${v.tpl}/apply`, { plan_id: v.plan_id, stage_id: v.stage_id, title: v.title, publish_at: v.publish_at || null }); toast(`已生成任务 ${r.code}（${r.itemCount} 题，${r.status === 'scheduled' ? '将于 ' + r.publish_at + ' 自动下发' : '已发布'}）`, 'ok'); softRefresh(); } }) }) : null),
+        () => (api.can('trn:assign') ? h('button', { class: 'btn', text: '扫描待下发任务', onclick: async () => { const r = await api.post('/training/tasks/publish-due', {}); toast(r.published ? `已自动下发 ${r.published} 个任务` : '当前没有到点的定时任务', r.published ? 'ok' : 'info'); softRefresh(); } }) : null)],
       create: { perm: 'trn:create', title: '新建训练任务', fields: async () => [
         { name: 'title', label: '任务名', required: true },
         { name: 'task_type', label: '类型', type: 'select', options: await api.dictOptions('task_type') },
@@ -539,7 +545,7 @@ const mytasks = async () => {
         { label: '逾期', get: (r) => (r.isOverdue ? badge('已逾期', 'danger') : '-') },
         { label: '操作', get: (r) => (r.status !== 'done' ? h('button', { class: 'btn btn-sm primary', text: '登记完成', onclick: () => submitBox(r) }) : badge('已提交', 'ok')) },
       ], d.list),
-      pager(d, () => location.reload())],
+      pager(d, () => softRefresh())],
     { sub: `共 ${d.total} 条` }));
 };
 
@@ -550,7 +556,7 @@ function submitBox(a) {
     { name: 'score', label: '得分（选填）', type: 'number', step: '0.1' },
     { name: 'submit_url', label: '提交链接/仓库', full: true, hint: '训练系统不对接外部 OJ 自动抓取，此处登记手工凭据' },
     { name: 'remark', label: '备注', full: true }],
-  onSubmit: async (v) => { await api.post(`/training/assignments/${a.id}/submit`, v); toast('已登记', 'ok'); location.reload(); } });
+  onSubmit: async (v) => { await api.post(`/training/assignments/${a.id}/submit`, v); toast('已登记', 'ok'); softRefresh(); } });
 }
 
 /* ---------------------------------------------------------- 打卡与成绩 */
@@ -653,7 +659,7 @@ async function batchBox() {
       const res = await api.post('/training/checkin/batch', { checkin_date: date, rows: rows.map((r) => ({ member_id: r.id, status: r.status })) });
       toast(`已登记 ${res.created} 条${res.skipped ? '，跳过 ' + res.skipped : ''}`, 'ok'); modalClose();
     } })] });
-  function modalClose() { const m = document.querySelector('.modal-mask'); if (m) m.remove(); location.reload(); }
+  function modalClose() { const m = document.querySelector('.modal-mask'); if (m) m.remove(); softRefresh(); }
 }
 
 async function importScoreBox() {

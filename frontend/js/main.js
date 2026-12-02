@@ -15,8 +15,9 @@ import summergov from './views/summergov.js';
 import teamgov from './views/teamgov.js';
 import xcpcgov from './views/xcpcgov.js';
 import mbtigov from './views/mbtigov.js';
+import recgov from './views/recgov.js';
 
-const VIEWS = { ...core, ...people, ...content, ...events, ...intel, ...library, ...trngov, ...campgov, ...contestgov, ...nxcgov, ...summergov, ...teamgov, ...xcpcgov, ...mbtigov };
+const VIEWS = { ...core, ...people, ...content, ...events, ...intel, ...library, ...trngov, ...campgov, ...contestgov, ...nxcgov, ...summergov, ...teamgov, ...xcpcgov, ...mbtigov, ...recgov };
 
 const MENU = [
   { group: '总览', items: [{ key: 'dashboard', label: '工作台' }] },
@@ -58,6 +59,7 @@ const MENU = [
   ] },
   { group: '画像与考核', items: [
     { key: 'mbtigov', label: '性格与协作偏好', any: ['mb:read'] },
+    { key: 'recgov', label: '个性化训练推荐', any: ['rec:read'] },
     { key: 'profile', label: '能力画像与推荐', any: ['pf:read', 'trn:read'] },
     { key: 'assessment', label: '考核与综测', any: ['asm:read'] },
     { key: 'reports', label: '报表导出', any: ['rpt:read'] },

@@ -1038,6 +1038,100 @@ const DICTS = {
     { code: 'mobile', label: '移动端' },
     { code: 'batch', label: '集中组织' },
   ],
+  /* ---------- 以下为个性化训练推荐域（主题讨论 11 共识）新增枚举 ---------- */
+  rec_rule_type: [
+    { code: 'weak', label: '薄弱点' },
+    { code: 'difficulty', label: '难度梯度' },
+    { code: 'batch', label: '题单批量' },
+    { code: 'cooldown', label: '冷却' },
+  ],
+  rec_profile_source: [
+    { code: 'auto', label: '系统重算' },
+    { code: 'manual', label: '人工设定' },
+  ],
+  rec_weak_type: [
+    { code: 'unknown', label: '完全不会' },
+    { code: 'slow', label: '会但慢' },
+    { code: 'slip', label: '易踩坑' },
+  ],
+  rec_weak_level: [
+    { code: 'urgent', label: '紧急' },
+    { code: 'consolidate', label: '需巩固' },
+    { code: 'watch', label: '观察' },
+  ],
+  rec_weak_status: [
+    { code: 'open', label: '待处理' },
+    { code: 'tracking', label: '追踪中' },
+    { code: 'improved', label: '已改善' },
+    { code: 'closed', label: '已关闭' },
+  ],
+  rec_wrong_cause: [
+    { code: 'concept', label: '概念不清' },
+    { code: 'careless', label: '粗心' },
+    { code: 'method', label: '方法不当' },
+    { code: 'timeout', label: '时间不够' },
+  ],
+  rec_wrong_source: [
+    { code: 'train', label: '日常训练' },
+    { code: 'contest', label: '比赛' },
+    { code: 'mock', label: '模拟赛' },
+  ],
+  rec_batch_type: [
+    { code: 'weak', label: '薄弱点题单' },
+    { code: 'fill', label: '补漏题单' },
+    { code: 'daily', label: '每日题单' },
+    { code: 'weekly', label: '每周题单' },
+  ],
+  rec_batch_status: [
+    { code: 'draft', label: '草稿' },
+    { code: 'pending', label: '待审核' },
+    { code: 'approved', label: '审核通过' },
+    { code: 'published', label: '已发布' },
+    { code: 'archived', label: '已归档' },
+  ],
+  rec_item_status: [
+    { code: 'unseen', label: '未处理' },
+    { code: 'adopted', label: '已加入训练' },
+    { code: 'skipped', label: '已跳过' },
+    { code: 'done', label: '已完成' },
+  ],
+  rec_feedback: [
+    { code: 'hard', label: '过难' },
+    { code: 'fit', label: '适中' },
+    { code: 'easy', label: '过简' },
+  ],
+  rec_path_status: [
+    { code: 'draft', label: '草稿' },
+    { code: 'running', label: '进行中' },
+    { code: 'finished', label: '已结束' },
+    { code: 'paused', label: '已暂停' },
+  ],
+  rec_stage_key: [
+    { code: 'beginner', label: '入门' },
+    { code: 'advanced', label: '进阶' },
+    { code: 'sprint', label: '冲刺' },
+  ],
+  rec_stage_status: [
+    { code: 'pending', label: '未开始' },
+    { code: 'running', label: '进行中' },
+    { code: 'done', label: '已完成' },
+    { code: 'skipped', label: '已跳过' },
+  ],
+  rec_exam_type: [
+    { code: 'stage', label: '阶段测评' },
+    { code: 'term', label: '学期测评' },
+    { code: 'mock', label: '模拟赛' },
+  ],
+  rec_exam_status: [
+    { code: 'planning', label: '筹备中' },
+    { code: 'ongoing', label: '进行中' },
+    { code: 'finished', label: '已结束' },
+  ],
+  rec_review_conclusion: [
+    { code: 'improved', label: '有提升' },
+    { code: 'flat', label: '基本持平' },
+    { code: 'regressed', label: '有回落' },
+  ],
 };
 
 function dictOptions(type) {

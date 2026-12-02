@@ -2900,6 +2900,121 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       const mbRoutes = await req('GET', '/meta/routes', undefined, admin);
       const mbRt = mbRoutes.data.filter((x) => /^\/api\/mbtigov\//.test(x.path));
       check('mbtigov 路由已挂载（≥50 条）', mbRt.length >= 50, mbRt.length);
+
+      /* ================================================================= 57 v1.10 个性化训练推荐：规则 / 画像 / 薄弱点 / 错题 */
+      console.log('\n[57] 规则配置 + 多维能力画像 + 薄弱点识别与跟踪 + 错题归因（46 条回复收敛，迁移 012 rec_ 域）');
+      const rcOver = await req('GET', '/recgov/overview', undefined, coachT);
+      check('推荐概览返回画像/薄弱点/题单/测评口径', rcOver.code === 0 && rcOver.data.profiles >= 1, rcOver.data && rcOver.data.term);
+      const rcBound = await req('GET', '/recgov/boundary', undefined, coachT);
+      check('边界视图声明只读引用训练/题库/赛事/画像', rcBound.code === 0 && rcBound.data.readOnly.length >= 6 && rcBound.data.written.includes('rec_item'), rcBound.data && rcBound.data.readOnly.length);
+      const rcDefer = await req('GET', '/recgov/defer', undefined, coachT);
+      check('暂缓 8 项（深度学习推荐/全自动路径/AI 答疑等）', rcDefer.code === 0 && rcDefer.data.length === 8, rcDefer.data && rcDefer.data.length);
+      const rcRules = await req('GET', '/recgov/rules', undefined, coachT);
+      check('推荐规则 5 条可配（阈值不写死）', rcRules.code === 0 && rcRules.data.list.length >= 5, rcRules.data && rcRules.data.list.length);
+      const rcRuleAdd = await req('POST', '/recgov/rules', { code: 'SMOKE_X', name: '冒烟规则', rule_type: 'batch', threshold: 6 }, coachT);
+      check('新增规则并留痕', rcRuleAdd.code === 0 && rcRuleAdd.data.id > 0, rcRuleAdd.msg);
+      check('重复规则编码被拒（40435）', Number((await req('POST', '/recgov/rules', { code: 'SMOKE_X', name: 'x' }, coachT)).code) === 40435);
+      check('规则阈值可调整并停用', (await req('PATCH', '/recgov/rules/' + rcRuleAdd.data.id, { threshold: 7, enabled: 0 }, coachT)).code === 0);
+      check('会员不能改规则（403，rec:write）', (await req('POST', '/recgov/rules', { code: 'M1', name: 'x' }, memberT)).__status === 403);
+
+      const rcRecalc = await req('POST', '/recgov/profiles/recompute', { member_ids: [selfId] }, coachT);
+      check('能力画像重算（五维 + 知识点明细）', rcRecalc.code === 0 && rcRecalc.data.count === 1, rcRecalc.data && rcRecalc.data.list[0].overall);
+      const rcProf = await req('GET', '/recgov/profiles/' + selfId, undefined, memberT);
+      check('画像含五维评分与雷达轴', rcProf.code === 0 && rcProf.data.radar.length === 5 && rcProf.data.axes.length > 0, rcProf.data && rcProf.data.radar.length);
+      check('弱项取掌握度最低 3 个且有序', rcProf.data.weakPoints[0].mastery <= rcProf.data.weakPoints[2].mastery, rcProf.data.weakPoints.map((x) => x.mastery));
+      check('画像版本留痕可对比', (await req('GET', '/recgov/profiles/' + selfId + '/history', undefined, memberT)).data.list.length >= 1);
+      check('会员不能重算画像（403，rec:recommend）', (await req('POST', '/recgov/profiles/recompute', { member_ids: [selfId] }, memberT)).__status === 403);
+
+      const rcWeakRebuild = await req('POST', '/recgov/weaks/recompute', { member_ids: [selfId] }, coachT);
+      check('薄弱点识别（正确率/覆盖度/易错三类）', rcWeakRebuild.code === 0 && Array.isArray(rcWeakRebuild.data.list[0].list), rcWeakRebuild.data && rcWeakRebuild.data.list[0].list.length);
+      const rcWeakList = await req('GET', '/recgov/weaks?memberId=' + selfId, undefined, coachT);
+      check('薄弱点列表带等级与触发证据', rcWeakList.code === 0 && rcWeakList.data.total >= 1 && !!rcWeakList.data.list[0].evidence, rcWeakList.data && rcWeakList.data.total);
+      check('单人打开中的薄弱点不超过 8 条', rcWeakList.data.list.filter((x) => ['open', 'tracking'].includes(x.status)).length <= 8);
+      const rcWeakOne = rcWeakList.data.list[0];
+      const rcObs = await login('observer', '123456');
+      check('教练人工校准薄弱点（纠正系统误判）', (await req('PATCH', '/recgov/weaks/' + rcWeakOne.id, { level: 'watch', calibrate_note: '冒烟校准' }, coachT)).code === 0);
+      check('观察员不能校准（403）', (await req('PATCH', '/recgov/weaks/' + rcWeakOne.id, { level: 'urgent' }, rcObs)).__status === 403);
+      check('关闭薄弱点并记录原因', (await req('POST', '/recgov/weaks/' + rcWeakOne.id + '/close', { note: '已补完' }, coachT)).code === 0);
+      const rcWeakStat = await req('GET', '/recgov/weaks/stats', undefined, coachT);
+      check('薄弱点统计按类型/等级/知识点', rcWeakStat.code === 0 && Array.isArray(rcWeakStat.data.byType) && Array.isArray(rcWeakStat.data.top), rcWeakStat.data && rcWeakStat.data.improveRate);
+
+      const rcWrong = await req('POST', '/recgov/wrongs', { cause: 'careless', source: 'train' }, memberT);
+      check('登记错题并自动取错前正确率', rcWrong.code === 0 && rcWrong.data.id > 0, rcWrong.msg);
+      check('非法错因被拒（40443）', (await req('POST', '/recgov/wrongs', { cause: 'xxx' }, memberT)).code === 40443);
+      check('错题列表按数据范围只看自己', (await req('GET', '/recgov/wrongs', undefined, memberT)).data.list.every((x) => Number(x.member_id) === Number(selfId)));
+      check('错题复盘标记与备注', (await req('PATCH', '/recgov/wrongs/' + rcWrong.data.id, { reviewed: true, review_note: '已重做' }, memberT)).code === 0);
+      const rcWrongStat = await req('GET', '/recgov/wrongs/stats', undefined, coachT);
+      check('错题统计（按错因/来源/知识点）', rcWrongStat.code === 0 && Array.isArray(rcWrongStat.data.byCause), rcWrongStat.data && rcWrongStat.data.unreviewed);
+
+      /* ================================================================= 58 题单推荐 / 学习路径 / 效果复盘 / 阶段测评 / 导出 */
+      console.log('\n[58] 规则化题单 + 教练审核发布 + 反馈闭环 + 阶段路径 + 复盘 + 测评 + 导出（1/15/19/26/42 楼）');
+      const rcBatch = await req('POST', '/recgov/batches', { member_id: selfId, batch_type: 'weak', count: 5 }, coachT);
+      check('规则化生成题单（薄弱点优先 + 难度梯度）', rcBatch.code === 0 && rcBatch.data.itemCount > 0, rcBatch.msg);
+      const rcBid = rcBatch.data.id;
+      const rcBDet = await req('GET', '/recgov/batches/' + rcBid, undefined, coachT);
+      check('题单明细逐条带可解释推荐理由', rcBDet.code === 0 && rcBDet.data.items.length >= 2 && rcBDet.data.items.every((i) => !!i.reason && !!i.difficulty), rcBDet.data && rcBDet.data.items.length);
+      check('题单审核通过并留痕', (await req('POST', '/recgov/batches/' + rcBid + '/audit', { approve: true, note: '冒烟通过' }, coachT)).code === 0);
+      check('题单发布并向队员推送通知', (await req('POST', '/recgov/batches/' + rcBid + '/publish', {}, coachT)).code === 0);
+      check('已发布题单不可再改（40445）', (await req('PATCH', '/recgov/batches/' + rcBid, { title: 'x' }, coachT)).code === 40445);
+      const rcItem = rcBDet.data.items[0];
+      check('队员反馈难度（过难/适中/过简）', (await req('POST', '/recgov/items/' + rcItem.id + '/feedback', { feedback: 'fit' }, memberT)).code === 0);
+      check('非法反馈值被拒（40449）', (await req('POST', '/recgov/items/' + rcItem.id + '/feedback', { feedback: 'bad' }, memberT)).code === 40449);
+      check('跳过不感兴趣的推荐', (await req('POST', '/recgov/items/' + rcItem.id + '/skip', {}, memberT)).code === 0);
+      const rcRep = await req('POST', '/recgov/items/' + rcItem.id + '/replace', {}, coachT);
+      check('换题保持同知识点或明确无题（40451）', rcRep.code === 0 || rcRep.code === 40451, rcRep.msg);
+      check('加入训练缺少任务被拒（40452）', (await req('POST', '/recgov/items/' + rcBDet.data.items[1].id + '/adopt', {}, memberT)).code === 40452);
+      check('我的题单只看自己且带待办数', (await req('GET', '/recgov/my/items', undefined, memberT)).data.list.every((x) => Number(x.member_id) === Number(selfId)));
+      check('推荐统计含采纳率与反馈分布', (await req('GET', '/recgov/recommend/stats', undefined, coachT)).code === 0);
+      check('删除推荐明细并回写题量', (await req('DELETE', '/recgov/items/' + rcBDet.data.items[rcBDet.data.items.length - 1].id, {}, coachT)).code === 0);
+
+      const rcPath = await req('POST', '/recgov/paths', { member_id: selfId, name: '冒烟冲刺路径', stage_key: 'sprint', stages: [{ name: '基础巩固', target_count: 10 }, { name: '专题突破', target_count: 10 }] }, coachT);
+      check('创建阶段化学习路径（入门/进阶/冲刺）', rcPath.code === 0 && rcPath.data.stageCount === 2, rcPath.msg);
+      const rcPDet = await req('GET', '/recgov/paths/' + rcPath.data.id, undefined, memberT);
+      check('路径详情带当前阶段与进度', rcPDet.code === 0 && rcPDet.data.stages.length === 2 && !!rcPDet.data.currentStage, rcPDet.data && rcPDet.data.path.stage_key);
+      const rcStagePatch = await req('PATCH', '/recgov/stages/' + rcPDet.data.stages[0].id, { done_count: 10 }, coachT);
+      check('阶段达成度按完成题量自动算', rcStagePatch.code === 0 && rcStagePatch.data.achievement === 100, rcStagePatch.data);
+      check('阶段未达 80% 不可完成（40458）', (await req('POST', '/recgov/stages/' + rcPDet.data.stages[1].id + '/complete', {}, coachT)).code === 40458);
+      const rcStageDone = await req('POST', '/recgov/stages/' + rcPDet.data.stages[0].id + '/complete', {}, coachT);
+      check('完成阶段并自动激活下一阶段', rcStageDone.code === 0 && !!rcStageDone.data.nextStage, rcStageDone.data);
+      const rcAdv = await req('POST', '/recgov/paths/' + rcPath.data.id + '/advance', {}, coachT);
+      check('路径整体推进并算进度', rcAdv.code === 0 && rcAdv.data.progress >= 50, rcAdv.data);
+      const rcStageAdd = await req('POST', '/recgov/paths/' + rcPath.data.id + '/stages', { name: '赛前冲刺', target_count: 10 }, coachT);
+      check('新增阶段序号自动递增', rcStageAdd.code === 0 && rcStageAdd.data.seq === 3, rcStageAdd.data);
+      check('删除阶段', (await req('DELETE', '/recgov/stages/' + rcStageAdd.data.id, {}, coachT)).code === 0);
+
+      const rcReview = await req('POST', '/recgov/reviews/generate', { member_id: selfId }, coachT);
+      check('按周期生成复盘（画像前后对比）', rcReview.code === 0 && ['improved', 'flat', 'regressed'].includes(rcReview.data.conclusion), rcReview.data && rcReview.data.summary);
+      check('复盘列表可查', (await req('GET', '/recgov/reviews', undefined, coachT)).code === 0);
+      check('复盘周期非法被拒（40460）', (await req('POST', '/recgov/reviews', { period_start: '2026-12-10', period_end: '2026-12-01' }, coachT)).code === 40460);
+
+      const rcExam = await req('POST', '/recgov/exams', { name: '冒烟阶段测评', knowledge_ids: [] }, coachT);
+      check('创建阶段测评', rcExam.code === 0 && rcExam.data.id > 0, rcExam.msg);
+      const rcEid = rcExam.data.id;
+      check('录入成绩并自动算达成度', (await req('POST', '/recgov/exams/' + rcEid + '/members', { members: [{ member_id: selfId, score: 72, solved: 4, total: 6 }, { member_id: 4, score: 55, solved: 3, total: 6 }] }, coachT)).code === 0);
+      check('同一队员重复录入被拒（40465）', (await req('POST', '/recgov/exams/' + rcEid + '/members', { members: [{ member_id: selfId, score: 60 }] }, coachT)).code === 40465);
+      check('测评未结束不可出报告（40467）', (await req('GET', '/recgov/exams/' + rcEid + '/report', undefined, coachT)).code === 40467);
+      const rcFinish = await req('POST', '/recgov/exams/' + rcEid + '/finish', {}, coachT);
+      check('结束测评统计均分与通过率', rcFinish.code === 0 && rcFinish.data.count === 2 && rcFinish.data.avg > 0, rcFinish.data);
+      const rcReport = await req('GET', '/recgov/exams/' + rcEid + '/report', undefined, coachT);
+      check('测评报告按达成度分档', rcReport.code === 0 && !!rcReport.data.byAchieve, rcReport.data && rcReport.data.byAchieve);
+      check('会员不能建测评（403，rec:exam）', (await req('POST', '/recgov/exams', { name: 'x' }, memberT)).__status === 403);
+
+      const rcCsv1 = await req('GET', '/recgov/export/weaks', undefined, coachT);
+      check('薄弱点 CSV 导出', rcCsv1.__status === 200 && /知识点/.test(rcCsv1.raw || ''), rcCsv1.__status);
+      const rcCsv2 = await req('GET', '/recgov/export/items', undefined, coachT);
+      check('题单 CSV 导出含推荐理由列', rcCsv2.__status === 200 && /推荐理由/.test(rcCsv2.raw || ''), rcCsv2.__status);
+      check('不支持的导出类型被拒（40468）', (await req('GET', '/recgov/export/xxx', undefined, coachT)).code === 40468);
+      check('会员无导出权限（403，rec:export）', (await req('GET', '/recgov/export/weaks', undefined, memberT)).__status === 403);
+      check('总统计汇总画像/薄弱点/采纳率', (await req('GET', '/recgov/stats', undefined, coachT)).code === 0);
+      const rcDict = await req('GET', '/dicts', undefined, admin);
+      check('字典含 rec_ 域 17 组', Object.keys(rcDict.data).filter((k) => k.startsWith('rec_')).length === 17, Object.keys(rcDict.data).filter((k) => k.startsWith('rec_')).length);
+      check('字典总数达 177 组（160→177）', Object.keys(rcDict.data).length >= 177, Object.keys(rcDict.data).length);
+      const rcHz = await req('GET', '/health', undefined, admin);
+      check('迁移 012 后表数量达 165（154→165）', Number(rcHz.data.tables) >= 165, rcHz.data.tables);
+      const rcRoutes = await req('GET', '/meta/routes', undefined, admin);
+      const rcRt = rcRoutes.data.filter((x) => /^\/api\/recgov\//.test(x.path));
+      check('recgov 路由已挂载（≥50 条）', rcRt.length >= 50, rcRt.length);
+
     }
   } catch (e) {
     fail += 1; failures.push('EXCEPTION: ' + e.message + '\n' + (e.stack || '').split('\n')[1]);

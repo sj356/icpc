@@ -2555,6 +2555,178 @@ function main() {
     note: '性格只作参考：能力权重 0.8、性格权重 0.2，允许自愿跳过（11/23 楼）',
   }, null);
 
+
+  /* ------------------------------------------------------------------ 22.32 v1.10 主题讨论 11：个性化训练推荐（画像 / 薄弱点 / 错题 / 题单 / 路径 / 复盘 / 测评） */
+  /* 22.32.1 规则配置：阈值可调，不写死在代码里（1/15/19/23/42 楼） */
+  [
+    ['WEAK_ACC', '薄弱点正确率阈值', 'weak', 40, { unit: '%', min_submit: 3 }, '正确率低于 40% 且提交不少于 3 次判为薄弱点（5/6/42 楼）'],
+    ['WEAK_STREAK', '连续错题触发数', 'weak', 3, { window: 5 }, '近 5 次提交连续错 3 题触发预警（26 楼）'],
+    ['BATCH_SIZE', '单批推题上限', 'batch', 8, { min: 3 }, '一次生成题单最多 8 题（42 楼）'],
+    ['COOLDOWN', '推荐冷却天数', 'cooldown', 7, { skip_days: 3 }, '同一题 7 天内不重复进题单（19 楼）'],
+    ['DIFF_STEP', '难度梯度', 'difficulty', 1, { base: { low: 2, mid: 3, high: 4 } }, '按掌握度映射难度，允许上下浮动 1 级（20/42 楼）'],
+  ].forEach(([code, name, ruleType, threshold, params, remark]) => db.insert('rec_rule', {
+    code, name, rule_type: ruleType, threshold, params_json: JSON.stringify(params),
+    scope: 'global', enabled: 1, remark,
+  }, null));
+
+  const recKnows = db.all("SELECT id,name FROM qb_knowledge WHERE is_deleted=0 AND level=2 ORDER BY id LIMIT 8");
+  const recMembers = members.filter((m) => m.member_status === 'active').slice(0, 4);
+  const recProblems = db.all(`SELECT p.id, p.code, p.title, p.difficulty, k.knowledge_id FROM qb_problem p
+      LEFT JOIN qb_problem_knowledge k ON k.problem_id=p.id
+      WHERE p.is_deleted=0 AND p.status='approved' GROUP BY p.id ORDER BY p.id LIMIT 20`);
+
+  /* 22.32.2 能力画像：五维综合分 + 知识点明细，留存 v1（13/14/20/21/31/34 楼） */
+  const recDims = (base) => Object.fromEntries(recKnows.map((k, i) => [k.name, {
+    id: k.id, mastery: Math.max(18, Math.min(96, base + ((i * 13) % 41) - 20)),
+    solved: 3 + (i % 5), submit: 6 + (i % 7),
+  }]));
+  const recProfiles = recMembers.map((m, i) => {
+    const base = [38, 52, 66, 74][i];
+    const dims = recDims(base);
+    const vals = Object.values(dims).map((v) => v.mastery);
+    const knowledge = Math.round((vals.reduce((a, x) => a + x, 0) / Math.max(vals.length, 1)) * 10) / 10;
+    const scores = { knowledge, speed: [42, 55, 68, 80][i], stability: [50, 62, 71, 84][i], contest: [30, 48, 65, 78][i], coverage: [45, 58, 70, 86][i] };
+    const overall = Math.round((knowledge * 0.35 + scores.speed * 0.2 + scores.stability * 0.2 + scores.contest * 0.15 + scores.coverage * 0.1) * 10) / 10;
+    const id = db.insert('rec_profile', {
+      member_id: m.id, term_code: TERM, version_no: 1, dims_json: JSON.stringify(dims), scores_json: JSON.stringify(scores),
+      overall, rating: m.rating || '1500', solved_count: 26 + i * 9, weak_count: 3 - (i > 2 ? 1 : 0),
+      source: 'auto', period: d(0).slice(0, 7), note: '演示画像：由训练与题库数据规则汇总',
+    }, null);
+    return { member: m, id, dims, scores, overall };
+  });
+
+  /* 22.32.3 薄弱点：第一人「完全不会 / 会但慢 / 易踩坑」各一条，含追踪记录（5/6/10/13/16/25/26/29/34 楼） */
+  const recWeakDefs = [
+    { type: 'unknown', level: 'urgent', idx: 0, mastery: 22, status: 'open', hit: 4, improve: 0, note: '正确率 21%，连续错 4 题，判为零基础' },
+    { type: 'slow', level: 'consolidate', idx: 1, mastery: 48, status: 'tracking', hit: 3, improve: 6.5, note: '正确率尚可但覆盖度不足 30%，练得少' },
+    { type: 'slip', level: 'watch', idx: 2, mastery: 63, status: 'open', hit: 2, improve: 0, note: '两次因边界条件与超时失分，易踩坑' },
+  ];
+  const recWeakIds = [];
+  if (recProfiles.length && recKnows.length) {
+    recWeakDefs.forEach((w) => {
+      const k = recKnows[w.idx % recKnows.length];
+      const m = recProfiles[0].member;
+      recWeakIds.push(db.insert('rec_weak', {
+        member_id: m.id, term_code: TERM, knowledge_id: k.id, knowledge_name: k.name,
+        weak_type: w.type, level: w.level, mastery: w.mastery,
+        evidence_json: JSON.stringify({ accuracy: w.mastery, submit: 8, threshold: 40, note: w.note }),
+        rule_code: w.type === 'slow' ? 'COVER' : 'WEAK_ACC', status: w.status,
+        first_found_at: d(-21), last_hit_at: d(-2), hit_count: w.hit, improve_rate: w.improve,
+        manual: w.type === 'slip' ? 1 : 0, calibrator: w.type === 'slip' ? '教练组' : null,
+        calibrate_note: w.type === 'slip' ? '教练补充：非知识缺口，属实现细节问题' : null,
+      }, null));
+    });
+    /* 第二人两条，用于统计分布 */
+    const m2 = recProfiles[1].member;
+    [0, 3].forEach((idx, i) => {
+      const k = recKnows[idx % recKnows.length];
+      db.insert('rec_weak', {
+        member_id: m2.id, term_code: TERM, knowledge_id: k.id, knowledge_name: k.name,
+        weak_type: i === 0 ? 'unknown' : 'slip', level: i === 0 ? 'consolidate' : 'watch',
+        mastery: i === 0 ? 37 : 58, evidence_json: JSON.stringify({ accuracy: i === 0 ? 37 : 58, submit: 6 }),
+        rule_code: 'WEAK_ACC', status: 'tracking', first_found_at: d(-14), last_hit_at: d(-1), hit_count: 2, improve_rate: 3.2,
+      }, null);
+    });
+  }
+
+  /* 22.32.4 错题归因：概念不清 / 粗心 / 方法不当 / 时间不够 各有样本（1/9/15/16/33 楼） */
+  const recCauses = ['concept', 'careless', 'method', 'timeout'];
+  if (recProblems.length && recMembers.length) {
+    recMembers.slice(0, 3).forEach((m, mi) => {
+      recProblems.slice(mi, mi + 4).forEach((p, pi) => {
+        db.insert('rec_wrong', {
+          member_id: m.id, problem_id: p.id, knowledge_id: p.knowledge_id,
+          cause: recCauses[pi % recCauses.length], source: pi === 3 ? 'contest' : 'train',
+          wrong_at: d(-10 + pi), accuracy_before: 42 + pi * 6, reviewed: pi < 2 ? 1 : 0,
+          review_note: pi < 2 ? '已重做并补题' : null,
+        }, null);
+      });
+    });
+  }
+
+  /* 22.32.5 题单：一份已发布（3 题）、一份待审核（2 题），含推荐理由与反馈（1/15/19/23/26/42 楼） */
+  if (recProfiles.length && recProblems.length) {
+    const owner = recProfiles[0].member;
+    const batchDefs = [
+      { code: 'REC-2026-0001', type: 'weak', status: 'published', title: '薄弱点专项题单（第 12 周）', count: 3, base: 0 },
+      { code: 'REC-2026-0002', type: 'daily', status: 'pending', title: '每日题单（12-01）', count: 2, base: 3 },
+    ];
+    batchDefs.forEach((b) => {
+      const batchId = db.insert('rec_batch', {
+        code: b.code, member_id: owner.id, term_code: TERM, batch_type: b.type, title: b.title,
+        rule_json: JSON.stringify({ WEAK_ACC: 40, WEAK_STREAK: 3, BATCH_SIZE: 8, COOLDOWN: 7, DIFF_STEP: 1 }),
+        item_count: b.count, status: b.status, auditor: b.status === 'published' ? '教练组' : null,
+        audit_note: b.status === 'published' ? '题量与难度合适，同意发布' : null,
+        audited_at: b.status === 'published' ? d(-6) : null, published_at: b.status === 'published' ? d(-6) : null,
+        start_date: d(-5), end_date: d(2),
+      }, null);
+      for (let i = 0; i < b.count; i += 1) {
+        const p = recProblems[(b.base + i) % recProblems.length];
+        const kn = recKnows.find((k) => k.id === p.knowledge_id) || recKnows[0] || { name: '综合' };
+        db.insert('rec_item', {
+          batch_id: batchId, member_id: owner.id, problem_id: p.id, knowledge_id: p.knowledge_id,
+          difficulty: String(p.difficulty), rank_no: i + 1,
+          reason: `「${kn.name}」掌握度偏低，按难度梯度推荐 ${p.difficulty} 级《${p.title}》，用于补基础`,
+          score: 88 - i * 7, status: b.status === 'published' ? (i === 0 ? 'done' : i === 1 ? 'adopted' : 'unseen') : 'unseen',
+          feedback: b.status === 'published' && i === 0 ? 'fit' : null,
+          done_at: b.status === 'published' && i === 0 ? d(-3) : null,
+        }, null);
+      }
+    });
+  }
+
+  /* 22.32.6 学习路径：入门 → 进阶 → 冲刺三阶段，第一段已完成（4/13/19/22/23/27/42 楼） */
+  if (recProfiles.length) {
+    const owner = recProfiles[0].member;
+    const pathId = db.insert('rec_path', {
+      code: 'PATH-2026-0001', member_id: owner.id, term_code: TERM, name: '区域赛铜牌冲刺路径',
+      stage_key: 'advanced', goal: '寒假前完成 120 题，薄弱知识点掌握度全部过 60',
+      start_date: d(-40), end_date: d(50), status: 'running', progress: 33, mentor: '教练组',
+      remark: '阶段目标由教练设定，未达标允许自动延长（19 楼）',
+    }, null);
+    [
+      { seq: 1, name: '基础巩固', goal: '补齐数据结构与模拟题', topics: ['数组与字符串', '模拟', '排序'], target: 40, done: 40, status: 'done', ach: 100 },
+      { seq: 2, name: '专题突破', goal: '动态规划与图论各 20 题', topics: ['动态规划', '图论', '最短路'], target: 40, done: 16, status: 'running', ach: 40 },
+      { seq: 3, name: '赛前冲刺', goal: '整套模拟赛与复盘', topics: ['综合模拟', '赛后复盘'], target: 40, done: 0, status: 'pending', ach: 0 },
+    ].forEach((st) => db.insert('rec_path_stage', {
+      path_id: pathId, seq: st.seq, name: st.name, goal: st.goal, topics_json: JSON.stringify(st.topics),
+      target_count: st.target, done_count: st.done, milestone_date: d(-40 + st.seq * 30),
+      status: st.status, achievement: st.ach,
+    }, null));
+
+    /* 22.32.7 效果复盘：上一周期整体有提升（1/15/19/22/33 楼） */
+    db.insert('rec_review', {
+      member_id: owner.id, path_id: pathId, period_start: d(-30), period_end: d(-1),
+      done_count: 24, correct_rate_before: 41.5, correct_rate_after: 53.2, weak_improved: 2, weak_new: 1,
+      overall_before: 46.8, overall_after: 54.1, conclusion: 'improved',
+      summary: '周期内完成推荐题 24 道，综合掌握度 46.8 → 54.1；动态规划薄弱点已改善，图论新增待巩固。',
+    }, null);
+  }
+
+  /* 22.32.8 阶段测评：一场已结束（8 人）、一场筹备中（1/15/19/42 楼） */
+  if (recMembers.length) {
+    const examId = db.insert('rec_exam', {
+      code: 'EXAM-2026-0001', name: '第 12 周阶段测评（动态规划 + 图论）', exam_type: 'stage',
+      term_code: TERM, exam_date: d(-5), knowledge_ids: recKnows.slice(0, 4).map((k) => k.id).join(','),
+      quota: 30, avg_score: 0, pass_rate: 0, status: 'finished',
+      report_note: '达成度 = 通过题数 / 总题数，通过线 60 分',
+    }, null);
+    const scores = [86, 78, 72, 65, 58, 52, 47, 41];
+    scores.forEach((sc, i) => {
+      const m = recMembers[i % recMembers.length];
+      db.insert('rec_exam_member', {
+        exam_id: examId, member_id: m.id, score: sc, solved: Math.round((sc / 100) * 6), total: 6,
+        pass: sc >= 60 ? 1 : 0, rank_no: i + 1, achievement: Math.min(100, sc),
+        comment: sc >= 60 ? '达标' : '需补强',
+      }, null);
+    });
+    db.insert('rec_exam', {
+      code: 'EXAM-2026-0002', name: '第 13 周阶段测评（字符串 + 数论）', exam_type: 'stage',
+      term_code: TERM, exam_date: d(7), knowledge_ids: recKnows.slice(4, 8).map((k) => k.id).join(','),
+      quota: 30, status: 'planning', report_note: '待教练确认题单',
+    }, null);
+  }
+
   console.log('[seed] 完成，数据量统计：');
   ['mem_member', 'mem_apply', 'mem_cert', 'qb_knowledge', 'qb_problem', 'trn_task', 'trn_assignment', 'trn_checkin', 'trn_score',
     'camp_camp', 'camp_schedule', 'team_team', 'ct_contest', 'ct_result', 'ct_fee_record', 'asm_record',
@@ -2571,7 +2743,8 @@ function main() {
     'xc_season', 'xc_net', 'xc_net_team', 'xc_net_score', 'xc_qualify', 'xc_site', 'xc_site_alloc',
     'xc_prep', 'xc_track', 'xc_review', 'xc_archive', 'xc_info', 'xc_member_log',
     'mb_model', 'mb_question', 'mb_consent', 'mb_test', 'mb_answer', 'mb_result', 'mb_profile',
-    'mb_profile_log', 'mb_teamp', 'mb_pair', 'mb_feedback', 'mb_notice', 'mb_rule'].forEach((t) =>
+    'mb_profile_log', 'mb_teamp', 'mb_pair', 'mb_feedback', 'mb_notice', 'mb_rule',
+    'rec_rule', 'rec_profile', 'rec_weak', 'rec_wrong', 'rec_batch', 'rec_item', 'rec_path', 'rec_path_stage', 'rec_review', 'rec_exam', 'rec_exam_member'].forEach((t) =>
     console.log(`   ${t.padEnd(20)} ${db.value(`SELECT COUNT(*) AS c FROM ${t}`)}`));
   console.log('\n[seed] 演示账号：admin/admin123, president/123456, coach/123456, director/123456, member/123456, observer/123456');
   console.log('[seed] 启动服务：npm start  →  http://localhost:5178');

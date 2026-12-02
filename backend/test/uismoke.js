@@ -281,6 +281,33 @@ async function runRole(role) {
   check(`${role} 测评通知入口随权限显隐（mb:notify）`, mHas('新建通知') === api.can('mb:notify'), `新建通知=${mHas('新建通知')} can=${api.can('mb:notify')}`);
   check(`${role} 规则调整入口随权限显隐（mb:admin）`, mHas('调整规则') === api.can('mb:admin'), `调整规则=${mHas('调整规则')} can=${api.can('mb:admin')}`);
 
+
+  /* ---------------------------------------------------------------- 主题 11：个性化训练推荐 #/recgov */
+  const rviews = await import(`file:///${FJ}/views/recgov.js`);
+  check(`${role} 视图模块已导出 recgov`, typeof rviews.default.recgov === 'function');
+  const rroot = await rviews.default.recgov({});
+  await new Promise((r) => setTimeout(r, 700));
+  const rTabs = (rroot.querySelector('.tabs') || { children: [] }).children.filter((c) => c.tagName === 'BUTTON');
+  check(`${role} 个性化训练推荐 7 个 Tab`, rTabs.length === 7, rTabs.map((x) => x.textContent).join('|'));
+  const rPresent = new Set();
+  for (const b of rTabs) {
+    errs.length = 0;
+    b.fire('click');
+    await new Promise((r) => setTimeout(r, 700));
+    const txt = allText(rroot);
+    buttonsOf(rroot).forEach((x) => rPresent.add(x.textContent));
+    const bad = /加载失败：/.exec(txt);
+    if (process.env.UIVERBOSE) console.log(`  · [recgov] ${b.textContent} 按钮[${buttonsOf(rroot).length}]：` + buttonsOf(rroot).slice(0, 10).map((x) => x.textContent).join(' | '));
+    check(`${role} 推荐 Tab「${b.textContent}」渲染无接口/字段错误`, !bad && !errs.length, bad ? bad[0] + txt.slice(txt.indexOf(bad[0]), txt.indexOf(bad[0]) + 120) : errs[0]);
+  }
+  const rHas = (kw) => [...rPresent].some((t) => t.includes(kw));
+  check(`${role} 生成题单入口随权限显隐（rec:recommend）`, rHas('生成题单') === api.can('rec:recommend'), `生成题单=${rHas('生成题单')} can=${api.can('rec:recommend')}`);
+  check(`${role} 重算画像入口随权限显隐（rec:recommend）`, rHas('重算全部画像') === api.can('rec:recommend'), `重算=${rHas('重算全部画像')}`);
+  check(`${role} 新建路径入口随权限显隐（rec:recommend）`, rHas('新建路径') === api.can('rec:recommend'), `新建路径=${rHas('新建路径')}`);
+  check(`${role} 新建测评入口随权限显隐（rec:exam）`, rHas('新建测评') === api.can('rec:exam'), `新建测评=${rHas('新建测评')}`);
+  check(`${role} 导出入口随权限显隐（rec:export）`, rHas('导出薄弱点') === api.can('rec:export'), `导出=${rHas('导出薄弱点')}`);
+  check(`${role} 登记错题入口随权限显隐（rec:do）`, rHas('登记错题') === api.can('rec:do'), `登记错题=${rHas('登记错题')}`);
+
   check(`${role} 全程无未捕获异常`, errs.length === 0, errs[0]);
   process.off('unhandledRejection', onErr);
   globalThis.fetch = orig;

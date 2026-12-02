@@ -1,7 +1,7 @@
 -- =============================================================================
 -- ICPC 协会管理系统 · MySQL 8.0 同构 DDL（由 SQLite 运行库自动镜像生成）
 -- 生成脚本：backend/test/mysql-ddl.js      源结构：data/icpc.db（迁移 001~008 全量应用后的运行库）
--- 表 154 张 / 索引 149 条 / 域 13 个
+-- 表 165 张 / 索引 165 条 / 域 13 个
 --
 -- 与运行库（node:sqlite）的对应关系与差异：
 --   1) 表名、列名、默认值、索引名完全一致；仅做类型收敛：
@@ -1245,7 +1245,7 @@ CREATE TABLE IF NOT EXISTS `ct_trip` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='赛事域｜赛事 / 报名 / 成绩归档 / 赛后经验 / 报销台账';
 
 -- ┌────────────────────────────────────────────────────────────
--- │ 其他　26 张表
+-- │ 其他　37 张表
 -- └────────────────────────────────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS `mb_answer` (
@@ -2280,6 +2280,253 @@ CREATE TABLE IF NOT EXISTS `qb_wrong_book` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='题库域｜知识点体系 / 题目 / 审核流水 / 题解 / 相似题';
 
 -- ┌────────────────────────────────────────────────────────────
+-- │ 其他　37 张表
+-- └────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS `rec_batch` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) NOT NULL UNIQUE,
+  `member_id` BIGINT NOT NULL,
+  `term_code` VARCHAR(64),
+  `batch_type` VARCHAR(64) NOT NULL DEFAULT 'weak',
+  `title` VARCHAR(255) NOT NULL,
+  `rule_json` VARCHAR(255) NOT NULL DEFAULT '{}',
+  `item_count` INT NOT NULL DEFAULT 0,
+  `status` VARCHAR(64) NOT NULL DEFAULT 'draft',
+  `auditor` VARCHAR(255),
+  `audit_note` TEXT,
+  `audited_at` DATETIME,
+  `published_at` DATETIME,
+  `start_date` DATE,
+  `end_date` DATE,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='rec_batch';
+
+CREATE TABLE IF NOT EXISTS `rec_exam` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) NOT NULL UNIQUE,
+  `name` VARCHAR(128) NOT NULL,
+  `exam_type` VARCHAR(64) NOT NULL DEFAULT 'stage',
+  `term_code` VARCHAR(64),
+  `exam_date` DATE,
+  `knowledge_ids` VARCHAR(255),
+  `quota` INT NOT NULL DEFAULT 0,
+  `avg_score` DECIMAL(10,2) NOT NULL DEFAULT 0,
+  `pass_rate` DECIMAL(10,2) NOT NULL DEFAULT 0,
+  `status` VARCHAR(64) NOT NULL DEFAULT 'planning',
+  `report_note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='rec_exam';
+
+CREATE TABLE IF NOT EXISTS `rec_exam_member` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `exam_id` BIGINT NOT NULL,
+  `member_id` BIGINT NOT NULL,
+  `score` DECIMAL(10,2) NOT NULL DEFAULT 0,
+  `solved` INT NOT NULL DEFAULT 0,
+  `total` INT NOT NULL DEFAULT 0,
+  `pass` INT NOT NULL DEFAULT 0,
+  `rank_no` INT,
+  `achievement` DOUBLE NOT NULL DEFAULT 0,
+  `comment` VARCHAR(255),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='rec_exam_member';
+
+CREATE TABLE IF NOT EXISTS `rec_item` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `batch_id` BIGINT NOT NULL,
+  `member_id` BIGINT NOT NULL,
+  `problem_id` BIGINT,
+  `knowledge_id` BIGINT,
+  `difficulty` VARCHAR(255),
+  `rank_no` INT NOT NULL DEFAULT 0,
+  `reason` TEXT,
+  `score` DECIMAL(10,2) NOT NULL DEFAULT 0,
+  `status` VARCHAR(64) NOT NULL DEFAULT 'unseen',
+  `feedback` VARCHAR(255),
+  `feedback_note` TEXT,
+  `adopted_task_id` BIGINT,
+  `done_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='rec_item';
+
+CREATE TABLE IF NOT EXISTS `rec_path` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) NOT NULL UNIQUE,
+  `member_id` BIGINT NOT NULL,
+  `term_code` VARCHAR(64),
+  `name` VARCHAR(128) NOT NULL,
+  `stage_key` VARCHAR(255) NOT NULL DEFAULT 'beginner',
+  `goal` TEXT,
+  `start_date` DATE,
+  `end_date` DATE,
+  `status` VARCHAR(64) NOT NULL DEFAULT 'draft',
+  `progress` DOUBLE NOT NULL DEFAULT 0,
+  `mentor` VARCHAR(255),
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='rec_path';
+
+CREATE TABLE IF NOT EXISTS `rec_path_stage` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `path_id` BIGINT NOT NULL,
+  `seq` INT NOT NULL DEFAULT 1,
+  `name` VARCHAR(128) NOT NULL,
+  `goal` TEXT,
+  `topics_json` VARCHAR(255) NOT NULL DEFAULT '[]',
+  `target_count` INT NOT NULL DEFAULT 0,
+  `done_count` INT NOT NULL DEFAULT 0,
+  `milestone_date` DATE,
+  `status` VARCHAR(64) NOT NULL DEFAULT 'pending',
+  `achievement` DOUBLE NOT NULL DEFAULT 0,
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='rec_path_stage';
+
+CREATE TABLE IF NOT EXISTS `rec_profile` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `term_code` VARCHAR(64),
+  `version_no` INT NOT NULL DEFAULT 1,
+  `dims_json` VARCHAR(255) NOT NULL DEFAULT '{}',
+  `scores_json` VARCHAR(255) NOT NULL DEFAULT '{}',
+  `overall` DOUBLE NOT NULL DEFAULT 0,
+  `rating` VARCHAR(255),
+  `solved_count` INT NOT NULL DEFAULT 0,
+  `weak_count` INT NOT NULL DEFAULT 0,
+  `source` VARCHAR(64) NOT NULL DEFAULT 'auto',
+  `period` VARCHAR(255),
+  `prev_id` BIGINT,
+  `note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='rec_profile';
+
+CREATE TABLE IF NOT EXISTS `rec_review` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `path_id` BIGINT,
+  `period_start` VARCHAR(255),
+  `period_end` VARCHAR(255),
+  `done_count` INT NOT NULL DEFAULT 0,
+  `correct_rate_before` DOUBLE,
+  `correct_rate_after` DOUBLE,
+  `weak_improved` INT NOT NULL DEFAULT 0,
+  `weak_new` INT NOT NULL DEFAULT 0,
+  `overall_before` DOUBLE,
+  `overall_after` DOUBLE,
+  `conclusion` VARCHAR(255) NOT NULL DEFAULT 'flat',
+  `summary` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='rec_review';
+
+CREATE TABLE IF NOT EXISTS `rec_rule` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) NOT NULL UNIQUE,
+  `name` VARCHAR(128) NOT NULL,
+  `rule_type` VARCHAR(64) NOT NULL DEFAULT 'weak',
+  `threshold` DOUBLE NOT NULL DEFAULT 0,
+  `params_json` VARCHAR(255) NOT NULL DEFAULT '{}',
+  `scope` VARCHAR(255) NOT NULL DEFAULT 'global',
+  `term_code` VARCHAR(64),
+  `enabled` TINYINT NOT NULL DEFAULT 1,
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='rec_rule';
+
+CREATE TABLE IF NOT EXISTS `rec_weak` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `term_code` VARCHAR(64),
+  `knowledge_id` BIGINT,
+  `knowledge_name` VARCHAR(128) NOT NULL,
+  `weak_type` VARCHAR(64) NOT NULL DEFAULT 'unknown',
+  `level` VARCHAR(64) NOT NULL DEFAULT 'watch',
+  `mastery` DOUBLE NOT NULL DEFAULT 0,
+  `evidence_json` VARCHAR(255) NOT NULL DEFAULT '{}',
+  `rule_code` VARCHAR(64),
+  `status` VARCHAR(64) NOT NULL DEFAULT 'open',
+  `first_found_at` DATETIME,
+  `last_hit_at` DATETIME,
+  `hit_count` INT NOT NULL DEFAULT 1,
+  `improve_rate` DECIMAL(10,2) NOT NULL DEFAULT 0,
+  `manual` INT NOT NULL DEFAULT 0,
+  `calibrator` VARCHAR(255),
+  `calibrate_note` TEXT,
+  `closed_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='rec_weak';
+
+CREATE TABLE IF NOT EXISTS `rec_wrong` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `member_id` BIGINT NOT NULL,
+  `problem_id` BIGINT,
+  `knowledge_id` BIGINT,
+  `cause` VARCHAR(255) NOT NULL DEFAULT 'concept',
+  `source` VARCHAR(64) NOT NULL DEFAULT 'train',
+  `wrong_at` DATETIME,
+  `accuracy_before` DOUBLE,
+  `reviewed` INT NOT NULL DEFAULT 0,
+  `review_note` TEXT,
+  `item_id` BIGINT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='rec_wrong';
+
+-- ┌────────────────────────────────────────────────────────────
 -- │ 报表域（rpt_*）：报表模板 / 订阅　1 张表
 -- └────────────────────────────────────────────────────────────
 
@@ -3094,7 +3341,7 @@ CREATE TABLE IF NOT EXISTS `trn_task_template` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
 
 -- ┌────────────────────────────────────────────────────────────
--- │ 其他　26 张表
+-- │ 其他　37 张表
 -- └────────────────────────────────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS `xc_archive` (
@@ -3376,7 +3623,7 @@ CREATE TABLE IF NOT EXISTS `xc_track` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='xc_track';
 
--- ── 索引（149 条，与 SQLite 同名同列）──
+-- ── 索引（165 条，与 SQLite 同名同列）──
 -- 表达式索引按 MySQL 8.0.13+ 函数键写法输出（表达式外层加括号）
 --
 CREATE INDEX `idx_alert_member` ON `trn_alert` (`member_id`, `status`);
@@ -3434,6 +3681,22 @@ CREATE INDEX `idx_ntf_user` ON `ntf_message` (`user_id`, `is_read`);
 CREATE INDEX `idx_prereq_knowledge` ON `qb_knowledge_prereq` (`knowledge_id`, `prereq_id`);
 CREATE INDEX `idx_problem_status` ON `qb_problem` (`status`, `difficulty`);
 CREATE INDEX `idx_problemver_problem` ON `qb_problem_version` (`problem_id`, `version_no`);
+CREATE INDEX `idx_rec_batch_code` ON `rec_batch` (`code`);
+CREATE INDEX `idx_rec_batch_member` ON `rec_batch` (`member_id`, `status`);
+CREATE INDEX `idx_rec_exam_member` ON `rec_exam_member` (`exam_id`, `member_id`);
+CREATE INDEX `idx_rec_exam_status` ON `rec_exam` (`status`, `exam_date`);
+CREATE INDEX `idx_rec_item_batch` ON `rec_item` (`batch_id`, `rank_no`);
+CREATE INDEX `idx_rec_item_member` ON `rec_item` (`member_id`, `status`);
+CREATE INDEX `idx_rec_item_problem` ON `rec_item` (`problem_id`);
+CREATE INDEX `idx_rec_path_member` ON `rec_path` (`member_id`, `status`);
+CREATE INDEX `idx_rec_profile_member` ON `rec_profile` (`member_id`, `term_code`, `version_no`);
+CREATE INDEX `idx_rec_review_member` ON `rec_review` (`member_id`, `period_end`);
+CREATE INDEX `idx_rec_rule_type` ON `rec_rule` (`rule_type`, `enabled`);
+CREATE INDEX `idx_rec_stage_path` ON `rec_path_stage` (`path_id`, `seq`);
+CREATE INDEX `idx_rec_weak_knowledge` ON `rec_weak` (`knowledge_id`);
+CREATE INDEX `idx_rec_weak_member` ON `rec_weak` (`member_id`, `status`, `level`);
+CREATE INDEX `idx_rec_wrong_member` ON `rec_wrong` (`member_id`, `cause`);
+CREATE INDEX `idx_rec_wrong_problem` ON `rec_wrong` (`problem_id`);
 CREATE INDEX `idx_resource_knowledge` ON `trn_resource` (`knowledge_id`, `res_type`);
 CREATE INDEX `idx_review_member` ON `trn_review` (`member_id`, `kind`);
 CREATE INDEX `idx_rosterchg` ON `camp_roster_change` (`camp_id`, `approve_status`);

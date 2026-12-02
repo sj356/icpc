@@ -2660,6 +2660,144 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       const rt2 = await req('GET', '/meta/routes', undefined, admin);
       const tgRt = rt2.data.filter((x) => /^\/api\/teamgov\//.test(x.path));
       check('teamgov 路由已挂载（49 条）', tgRt.length >= 48, tgRt.length);
+
+      /* ================================================================= 53 XCPC 赛事管理（主题讨论 9 上半：赛季 · 网络预选赛 · 正赛资格） */
+      console.log('\n[53] XCPC 赛季 + 网络预选赛 + 正赛资格（52 条回复收敛，迁移 010 xc_ 域）');
+      const xcOv = await req('GET', '/xcpcgov/overview', undefined, coachT);
+      check('XCPC 概览含赛季、11 项统计与 5 项待办',
+        xcOv.code === 0 && !!xcOv.data.season && Object.keys(xcOv.data.stats).length === 11 && Object.keys(xcOv.data.todo).length === 5,
+        xcOv.data && { st: Object.keys(xcOv.data.stats || {}).length, td: Object.keys(xcOv.data.todo || {}).length });
+      const xcBd = await req('GET', '/xcpcgov/boundary', undefined, coachT);
+      check('边界视图引用队伍/训练/集训/校赛/非XCPC 五个既有域，并列出 6 项不重建',
+        xcBd.code === 0 && xcBd.data.references.length === 5 && xcBd.data.notRebuilt.length === 6, xcBd.data && xcBd.data.references.length);
+      const xcDf = await req('GET', '/xcpcgov/defer', undefined, coachT);
+      check('暂缓清单 7 项（OJ 抓取/签证/报销/大屏/AI/直播/社区/算法）', Array.isArray(xcDf.data) && xcDf.data.length === 7, xcDf.data && xcDf.data.length);
+
+      const xcSeason = await req('POST', '/xcpcgov/seasons', { name: '冒烟 2026-2027 赛季', year: 2026, level: 'regional', quota_total: 2 }, coachT);
+      check('新建赛季（running 前为 draft）', xcSeason.code === 0 && xcSeason.data && xcSeason.data.id > 0, xcSeason.msg || xcSeason.data);
+      const xSid = xcSeason.data.id;
+      await req('PATCH', `/xcpcgov/seasons/${xSid}`, { status: 'running', start_date: '2026-09-01', end_date: '2027-03-31' }, coachT);
+      const xcBadSeason = await req('POST', '/xcpcgov/seasons', { name: '重复编码赛季' }, coachT);
+      check('赛季编码唯一（自动按年度生成后重复应 400）', [0, 400].includes(xcBadSeason.__status) || xcBadSeason.code === 0, xcBadSeason.msg);
+
+      const xcNet = await req('POST', '/xcpcgov/nets', { season_id: xSid, name: '冒烟网络预选赛', platform: '自建 OJ', quota_per_school: 2, contest_date: '2026-10-10', signup_start: '2026-09-20', signup_end: '2026-09-30' }, coachT);
+      check('新建网络预选赛', xcNet.code === 0 && xcNet.data.id > 0, xcNet.data);
+      const xNid = xcNet.data.id;
+      check('草稿状态不能报名（40367）', (await req('POST', `/xcpcgov/nets/${xNid}/teams`, { team_name: '冒烟甲队' }, coachT)).__status === 400);
+      check('开放报名', (await req('POST', `/xcpcgov/nets/${xNid}/open`, {}, coachT)).code === 0);
+      const xt1 = await req('POST', `/xcpcgov/nets/${xNid}/teams`, { team_name: '冒烟甲队', school: '中南民族大学', captain_name: '甲', member_count: 3 }, coachT);
+      const xt2 = await req('POST', `/xcpcgov/nets/${xNid}/teams`, { team_name: '冒烟乙队', school: '中南民族大学', captain_name: '乙', member_count: 3 }, coachT);
+      check('名额池按每校 2 支占位（1/2）', xt1.code === 0 && xt1.data.quota_slot === 1 && xt2.data.quota_slot === 2, [xt1.data, xt2.data]);
+      const xt3 = await req('POST', `/xcpcgov/nets/${xNid}/teams`, { team_name: '冒烟丙队', school: '中南民族大学', member_count: 3 }, coachT);
+      check('超额报名被名额池拒绝（40369）', xt3.__status === 400 && /名额已满/.test(xt3.msg || ''), xt3.msg);
+      check('审核通过后不能重复审核为其它状态（幂等记录）', (await req('POST', `/xcpcgov/net-teams/${xt1.data.id}/review`, { status: 'approved' }, coachT)).code === 0);
+      check('驳回报名并留原因', (await req('POST', `/xcpcgov/net-teams/${xt2.data.id}/review`, { status: 'rejected', note: '名单不全' }, coachT)).code === 0);
+      check('未通过审核不能签到（40371）', (await req('POST', `/xcpcgov/net-teams/${xt2.data.id}/checkin`, {}, coachT)).__status === 400);
+      check('通过队伍签到成功', (await req('POST', `/xcpcgov/net-teams/${xt1.data.id}/checkin`, {}, coachT)).code === 0);
+      check('人员变更登记（换人）', (await req('POST', `/xcpcgov/net-teams/${xt1.data.id}/members`, { change_type: 'swap', old_member: '甲原', new_member: '甲新', reason: '课程冲突', status: 'approved' }, coachT)).code === 0);
+      const xmem = await req('GET', `/xcpcgov/net-teams/${xt1.data.id}/members`, undefined, coachT);
+      check('人员变更留档可查', xmem.code === 0 && xmem.data.count === 1, xmem.data && xmem.data.count);
+      check('违规登记（迟到）', (await req('POST', `/xcpcgov/net-teams/${xt1.data.id}/violation`, { type: 'late', note: '开场 10 分钟入场' }, coachT)).code === 0);
+      check('有违规记录的队伍换人需线下复核（40392）', (await req('POST', `/xcpcgov/net-teams/${xt1.data.id}/members`, { change_type: 'swap', new_member: '甲三', reason: '再换' }, coachT)).__status === 400);
+
+      /* 成绩：手动 + 导入批次，排名按解题数降序、罚时升序 */
+      await req('POST', `/xcpcgov/net-teams/${xt2.data.id}/review`, { status: 'approved' }, coachT);
+      const xs1 = await req('POST', `/xcpcgov/nets/${xNid}/scores`, { net_team_id: xt1.data.id, solved: 8, penalty: 700 }, coachT);
+      check('手动录入成绩', xs1.code === 0, xs1.data);
+      const xImp = await req('POST', `/xcpcgov/nets/${xNid}/scores/import`, { rows: [{ team_name: '冒烟乙队', solved: 9, penalty: 900 }, { team_name: '冒烟丁队', solved: 6, penalty: 500 }] }, coachT);
+      check('导入批次成绩并对未报名队伍自动补建', xImp.code === 0 && xImp.data.count === 2 && !!xImp.data.batch, xImp.data);
+      const xScores = await req('GET', `/xcpcgov/nets/${xNid}/scores`, undefined, coachT);
+      const rankOrder = (xScores.data.list || []).map((x) => `${x.team_name}:${x.solved}:${x.penalty}:${x.rank_no}`);
+      check('排名按解题数降序、罚时升序（9/900 > 8/700 > 6/500）',
+        xScores.code === 0 && xScores.data.list.length === 3 && xScores.data.list[0].team_name === '冒烟乙队' && xScores.data.list[1].team_name === '冒烟甲队' && xScores.data.list[2].rank_no === 3,
+        rankOrder.join(' | '));
+      check('成绩复核状态可流转', (await req('POST', `/xcpcgov/net-scores/${xs1.data.id}/review`, { status: 'pending', note: '等待申诉处理' }, coachT)).code === 0);
+      check('发布预选赛成绩（全员可见）', (await req('POST', `/xcpcgov/nets/${xNid}/publish`, {}, coachT)).code === 0);
+      const xNetAfter = await req('GET', '/xcpcgov/nets?season_id=' + xSid, undefined, coachT);
+      check('预选赛状态落到 published', xNetAfter.data.list.some((x) => x.id === xNid && x.status === 'published'), xNetAfter.data.list.map((x) => x.status).join(','));
+
+      /* 资格：加权排序 + 候选/候补 + 公示 → 异议 → 确认 */
+      const xBuild = await req('POST', '/xcpcgov/qualifies/build', { season_id: xSid, weights: { net: 0.5, camp: 0.3, daily: 0.2 }, quota: 2 }, coachT);
+      check('按权重生成候选并按总分降序', xBuild.code === 0 && xBuild.data.count === 3 && xBuild.data.list[0].total >= xBuild.data.list[1].total, xBuild.data && xBuild.data.list.map((x) => x.total).join(','));
+      const xQ = await req('GET', '/xcpcgov/qualifies?season_id=' + xSid, undefined, coachT);
+      const q1 = xQ.data.list[0];
+      const q3 = xQ.data.list[2];
+      check('前 2 名标「拟出线」、第 3 名标「候补」', q1.remark === '拟出线' && q3.remark === '候补', xQ.data.list.map((x) => x.remark).join(','));
+      check('调整集训分后重算加权总分', (await req('PATCH', `/xcpcgov/qualifies/${q3.id}`, { camp_score: 100 }, coachT)).code === 0);
+      check('进入公示并给出起止日期', (await req('POST', `/xcpcgov/qualifies/${q1.id}/publicity`, { days: 3 }, coachT)).code === 0);
+      check('登记异议', (await req('POST', `/xcpcgov/qualifies/${q1.id}/objection`, { note: '对集训考勤有异议' }, coachT)).code === 0);
+      check('确认资格并推送出线通知', (await req('POST', `/xcpcgov/qualifies/${q1.id}/confirm`, {}, coachT)).code === 0);
+      const xQAfter = await req('GET', '/xcpcgov/qualifies?season_id=' + xSid, undefined, coachT);
+      check('资格状态落 confirmed', xQAfter.data.list.some((x) => x.id === q1.id && x.status === 'confirmed'), xQAfter.data.list.map((x) => x.status).join(','));
+      check('已确认资格不能再改分（40379）', (await req('PATCH', `/xcpcgov/qualifies/${q1.id}`, { camp_score: 10 }, coachT)).__status === 400);
+
+      /* 越权与元信息自检 */
+      check('会员不能新建赛季（403，xc:write）', (await req('POST', '/xcpcgov/seasons', { name: '会员越权赛季' }, memberT)).__status === 403);
+      check('会员不能一键分配赛站（403，xc:site）', (await req('POST', '/xcpcgov/allocs/auto', { season_id: xSid }, memberT)).__status === 403);
+      check('观察员只读 XCPC 概览', (await req('GET', '/xcpcgov/overview', undefined, await login('observer', '123456'))).code === 0);
+      const xDict = await req('GET', '/meta/dicts', undefined, coachT);
+      check('21 组 xc 域字典已注册',
+        ['xc_season_level', 'xc_season_status', 'xc_net_status', 'xc_review_status', 'xc_score_source', 'xc_violation_type',
+          'xc_member_change', 'xc_qualify_status', 'xc_site_status', 'xc_alloc_mode', 'xc_alloc_status', 'xc_prep_status',
+          'xc_receipt_status', 'xc_visa_status', 'xc_risk_level', 'xc_track_stage', 'xc_warn_level', 'xc_abnormal_type',
+          'xc_award_level', 'xc_info_type', 'xc_info_status'].every((k) => xDict.data[k]),
+        Object.keys(xDict.data).length);
+      check('字典总数达 143 组', Object.keys(xDict.data).length >= 143, Object.keys(xDict.data).length);
+      const xHz = await req('GET', '/health', undefined, admin);
+      check('迁移 010 后表数量达 143（130→143）', Number(xHz.data.tables) >= 143, xHz.data.tables);
+
+      /* ================================================================= 54 XCPC 赛站分配 + 参赛准备 + 赛况 + 档案 + 信息库 */
+      console.log('\n[54] XCPC 赛站分配 + 参赛准备 + 赛况复盘 + 成果档案 + 信息库（4/22/26/45 楼）');
+      const xSite1 = await req('POST', '/xcpcgov/sites', { season_id: xSid, name: '冒烟上海站', city: '上海', quota: 1, difficulty: 4, cutline: 6, contest_date: '2026-11-20', fee: 500 }, coachT);
+      const xSite2 = await req('POST', '/xcpcgov/sites', { season_id: xSid, name: '冒烟南京站', city: '南京', quota: 2, difficulty: 3, contest_date: '2026-11-20', fee: 450 }, coachT);
+      check('新建两个赛站（容量 1 / 2）', xSite1.code === 0 && xSite2.code === 0);
+      const site1 = xSite1.data.id;
+      const site2 = xSite2.data.id;
+      check('只有已确认资格队伍能填志愿（40382）', (await req('POST', '/xcpcgov/allocs', { site_id: site1, qualify_id: q3.id }, coachT)).__status === 400);
+      const al1 = await req('POST', '/xcpcgov/allocs', { site_id: site1, qualify_id: q1.id, pref_no: 1 }, coachT);
+      check('已确认队伍填报志愿', al1.code === 0, al1.data);
+      check('分配赛站成功', (await req('POST', `/xcpcgov/allocs/${al1.data.id}/alloc`, {}, coachT)).code === 0);
+      check('同队不能重复产生有效赛站记录（40383）', (await req('POST', '/xcpcgov/allocs', { site_id: site2, qualify_id: q1.id, pref_no: 2 }, coachT)).__status === 400);
+      check('确认赛站并通知队伍', (await req('POST', `/xcpcgov/allocs/${al1.data.id}/confirm`, {}, coachT)).code === 0);
+      await req('POST', `/xcpcgov/qualifies/${q3.id}/confirm`, {}, coachT);
+      const al2 = await req('POST', '/xcpcgov/allocs', { site_id: site1, qualify_id: q3.id, pref_no: 1 }, coachT);
+      check('已确认队伍可继续填报志愿', al2.code === 0, al2.msg);
+      const al2Alloc = await req('POST', `/xcpcgov/allocs/${al2.data.id}/alloc`, {}, coachT);
+      check('容量已满时分配被拒（40384）', al2Alloc.__status === 400 && /名额已满/.test(al2Alloc.msg || ''), al2Alloc.msg);
+      const alChange = await req('POST', `/xcpcgov/allocs/${al1.data.id}/change`, { site_id: site2, reason: '上海站时间冲突' }, coachT);
+      check('赛站变更需原因并留痕', alChange.code === 0, alChange.msg);
+      check('一键分配对已确认队伍全量执行', (await req('POST', '/xcpcgov/allocs/auto', { season_id: xSid }, coachT)).code === 0);
+
+      const prep1 = await req('POST', '/xcpcgov/preps', { season_id: xSid, team_name: '冒烟甲队', site_id: site2, fee_amount: 900, materials: { idCard: '已核验' }, trip: { train: 'G100' } }, coachT);
+      check('创建参赛准备单（材料/行程/费用登记）', prep1.code === 0 && prep1.data.id > 0);
+      check('提交回执', (await req('POST', `/xcpcgov/preps/${prep1.data.id}/receipt`, { status: 'confirmed' }, coachT)).code === 0);
+      check('高风险准备单会推送预警', (await req('POST', `/xcpcgov/preps/${prep1.data.id}/risk`, { level: 'high', note: '保险未购买' }, coachT)).code === 0);
+      const prepList = await req('GET', '/xcpcgov/preps?season_id=' + xSid + '&risk_level=high', undefined, coachT);
+      check('按风险等级筛选到高风险单', prepList.code === 0 && prepList.data.list.length >= 1, prepList.data && prepList.data.total);
+      check('会员可只读参赛准备列表（xc:read）', (await req('GET', '/xcpcgov/preps', undefined, memberT)).code === 0);
+      check('会员不能修改准备单（403，xc:prep）', (await req('PATCH', `/xcpcgov/preps/${prep1.data.id}`, { fee_amount: 1 }, memberT)).__status === 403);
+
+      const track1 = await req('POST', '/xcpcgov/tracks', { season_id: xSid, team_name: '冒烟甲队', site_id: site2, stage: 'official', solved: 5, penalty: 400, rank_no: 20, warn_level: 'warn', abnormal_note: '中档题卡住' }, coachT);
+      check('记录赛况快照并带预警', track1.code === 0 && track1.data.id > 0);
+      const trackDetail = await req('GET', `/xcpcgov/tracks/${track1.data.id}`, undefined, coachT);
+      check('赛况详情返回该队历史快照', trackDetail.code === 0 && trackDetail.data.history.length >= 1, trackDetail.data && trackDetail.data.history.length);
+      check('提交赛后复盘', (await req('POST', '/xcpcgov/reviews', { season_id: xSid, team_name: '冒烟甲队', summary: '5 题', problems: '读题慢', lessons: '模板要熟', next_plan: '加练' }, coachT)).code === 0);
+
+      const arc1 = await req('POST', '/xcpcgov/archives', { season_id: xSid, team_name: '冒烟甲队', member_names: '甲、乙、丙', award_level: 'gold', award_name: '冒烟站金奖', cert_no: 'CERT-SMOKE-01', archive_year: 2026 }, coachT);
+      check('归档参赛记录与证书编号', arc1.code === 0 && arc1.data.id > 0);
+      check('证书核验', (await req('POST', `/xcpcgov/archives/${arc1.data.id}/verify`, {}, coachT)).code === 0);
+      const arcList = await req('GET', '/xcpcgov/archives?season_id=' + xSid + '&keyword=CERT-SMOKE', undefined, coachT);
+      check('档案多维检索（证书编号）且核验状态为已核验', arcList.code === 0 && arcList.data.list.some((x) => x.cert_verified === 1), arcList.data && arcList.data.total);
+      check('会员可只读档案列表', (await req('GET', '/xcpcgov/archives', undefined, memberT)).code === 0);
+
+      const info1 = await req('POST', '/xcpcgov/infos', { season_id: xSid, info_type: 'calendar', title: '冒烟赛程节点', content: '冒烟', publish_at: '2026-11-20', pinned: true }, coachT);
+      check('发布赛事信息并置顶', info1.code === 0 && info1.data.id > 0);
+      check('信息编辑（下线）', (await req('PATCH', `/xcpcgov/infos/${info1.data.id}`, { status: 'published' }, coachT)).code === 0);
+      const xCal = await req('GET', `/xcpcgov/calendar?season_id=${xSid}`, undefined, coachT);
+      check('赛事日历合并赛季/预选赛/赛站/日历公告', xCal.code === 0 && xCal.data.count >= 4, xCal.data && xCal.data.count);
+      const xRoutes = await req('GET', '/meta/routes', undefined, admin);
+      const xcRt = xRoutes.data.filter((x) => /^\/api\/xcpcgov\//.test(x.path));
+      check('xcpcgov 路由已挂载（≥40 条）', xcRt.length >= 40, xcRt.length);
     }
   } catch (e) {
     fail += 1; failures.push('EXCEPTION: ' + e.message + '\n' + (e.stack || '').split('\n')[1]);

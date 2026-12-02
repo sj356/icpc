@@ -232,6 +232,30 @@ async function runRole(role) {
   check(`${role} 组队申请入口随权限显隐（team:apply）`, tHas('发起组队') === api.can('team:apply'), `发起组队=${tHas('发起组队')} can=${api.can('team:apply')}`);
   check(`${role} 排名/资格入口随权限显隐（team:rank）`, tHas('计算排名') === api.can('team:rank'), `计算排名=${tHas('计算排名')} can=${api.can('team:rank')}`);
 
+  /* ---------------------------------------------------------------- 主题 9：XCPC 赛事管理 #/xcpcgov */
+  const xviews = await import(`file:///${FJ}/views/xcpcgov.js`);
+  check(`${role} 视图模块已导出 xcpcgov`, typeof xviews.default.xcpcgov === 'function');
+  const xroot = await xviews.default.xcpcgov({});
+  await new Promise((r) => setTimeout(r, 700));
+  const xTabs = (xroot.querySelector('.tabs') || { children: [] }).children.filter((c) => c.tagName === 'BUTTON');
+  check(`${role} XCPC 赛事管理 8 个 Tab`, xTabs.length === 8, xTabs.map((x) => x.textContent).join('|'));
+  const xPresent = new Set();
+  for (const b of xTabs) {
+    errs.length = 0;
+    b.fire('click');
+    await new Promise((r) => setTimeout(r, 700));
+    const txt = allText(xroot);
+    buttonsOf(xroot).forEach((x) => xPresent.add(x.textContent));
+    const bad = /加载失败：/.exec(txt);
+    if (process.env.UIVERBOSE) console.log(`  · [xcpcgov] ${b.textContent} 按钮[${buttonsOf(xroot).length}]：` + buttonsOf(xroot).slice(0, 10).map((x) => x.textContent).join(' | '));
+    check(`${role} XCPC Tab「${b.textContent}」渲染无接口/字段错误`, !bad && !errs.length, bad ? bad[0] + txt.slice(txt.indexOf(bad[0]), txt.indexOf(bad[0]) + 120) : errs[0]);
+  }
+  const xHas = (kw) => [...xPresent].some((t) => t.includes(kw));
+  check(`${role} XCPC 预选赛写入口随权限显隐（xc:write）`, xHas('新建预选赛') === api.can('xc:write'), `新建预选赛=${xHas('新建预选赛')} can=${api.can('xc:write')}`);
+  check(`${role} XCPC 赛站分配入口随权限显隐（xc:site）`, xHas('一键分配') === api.can('xc:site'), `一键分配=${xHas('一键分配')} can=${api.can('xc:site')}`);
+  check(`${role} XCPC 档案入口随权限显隐（xc:archive）`, xHas('归档记录') === api.can('xc:archive'), `归档记录=${xHas('归档记录')} can=${api.can('xc:archive')}`);
+  check(`${role} XCPC 信息发布入口随权限显隐（xc:publish）`, xHas('发布信息') === api.can('xc:publish'), `发布信息=${xHas('发布信息')} can=${api.can('xc:publish')}`);
+
   check(`${role} 全程无未捕获异常`, errs.length === 0, errs[0]);
   process.off('unhandledRejection', onErr);
   globalThis.fetch = orig;

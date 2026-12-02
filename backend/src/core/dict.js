@@ -812,6 +812,132 @@ const DICTS = {
     { code: 'free', label: '自由组队后调剂' },
     { code: 'teacher', label: '教练直接指定' },
   ],
+  /* ---- 模块 9 XCPC 比赛管理（主题讨论 9）---- */
+  xc_season_level: [
+    { code: 'provincial', label: '省赛' },
+    { code: 'regional', label: '区域赛' },
+    { code: 'invitational', label: '邀请赛' },
+    { code: 'final', label: '总决赛' },
+  ],
+  xc_season_status: [
+    { code: 'draft', label: '筹备中' },
+    { code: 'running', label: '进行中' },
+    { code: 'closed', label: '已结束' },
+  ],
+  xc_net_status: [
+    { code: 'draft', label: '草稿' },
+    { code: 'signup', label: '报名中' },
+    { code: 'running', label: '比赛中' },
+    { code: 'scored', label: '成绩录入中' },
+    { code: 'published', label: '成绩已发布' },
+  ],
+  xc_review_status: [
+    { code: 'none', label: '无需复核' },
+    { code: 'pending', label: '待复核' },
+    { code: 'approved', label: '复核通过' },
+    { code: 'rejected', label: '复核驳回' },
+  ],
+  xc_score_source: [
+    { code: 'manual', label: '手动录入' },
+    { code: 'import', label: '导入批次' },
+  ],
+  xc_violation_type: [
+    { code: 'none', label: '无违规' },
+    { code: 'late', label: '迟到/缺赛' },
+    { code: 'duplicate', label: '重复提交' },
+    { code: 'copy', label: '代码雷同' },
+    { code: 'device', label: '设备违规' },
+    { code: 'other', label: '其他违规' },
+  ],
+  xc_member_change: [
+    { code: 'join', label: '补位加入' },
+    { code: 'leave', label: '退赛退出' },
+    { code: 'swap', label: '队员替换' },
+    { code: 'captain', label: '更换队长' },
+  ],
+  xc_qualify_status: [
+    { code: 'candidate', label: '候选' },
+    { code: 'publicity', label: '公示中' },
+    { code: 'objection', label: '异议复核' },
+    { code: 'confirmed', label: '资格确认' },
+    { code: 'rejected', label: '未通过' },
+  ],
+  xc_site_status: [
+    { code: 'open', label: '开放' },
+    { code: 'full', label: '名额已满' },
+    { code: 'closed', label: '已关闭' },
+  ],
+  xc_alloc_mode: [
+    { code: 'auto', label: '系统分配' },
+    { code: 'manual', label: '人工分配' },
+  ],
+  xc_alloc_status: [
+    { code: 'pref', label: '已填志愿' },
+    { code: 'allocated', label: '已分配' },
+    { code: 'confirmed', label: '已确认' },
+    { code: 'changed', label: '已变更' },
+    { code: 'cancelled', label: '已取消' },
+  ],
+  xc_prep_status: [
+    { code: 'preparing', label: '准备中' },
+    { code: 'ready', label: '准备就绪' },
+    { code: 'traveling', label: '在途' },
+    { code: 'done', label: '已完赛' },
+  ],
+  xc_receipt_status: [
+    { code: 'none', label: '未提交' },
+    { code: 'submitted', label: '已提交' },
+    { code: 'confirmed', label: '已确认' },
+  ],
+  xc_visa_status: [
+    { code: 'na', label: '不涉及' },
+    { code: 'needed', label: '需办理' },
+    { code: 'processing', label: '办理中' },
+    { code: 'done', label: '已完成' },
+  ],
+  xc_risk_level: [
+    { code: 'low', label: '低风险' },
+    { code: 'mid', label: '中风险' },
+    { code: 'high', label: '高风险' },
+  ],
+  xc_track_stage: [
+    { code: 'warmup', label: '热身赛' },
+    { code: 'official', label: '正赛' },
+    { code: 'onsite', label: '现场赛' },
+  ],
+  xc_warn_level: [
+    { code: 'none', label: '正常' },
+    { code: 'info', label: '提示' },
+    { code: 'warn', label: '预警' },
+    { code: 'urgent', label: '紧急' },
+  ],
+  xc_abnormal_type: [
+    { code: 'none', label: '无异常' },
+    { code: 'late', label: '提交异常' },
+    { code: 'penalty', label: '罚时异常' },
+    { code: 'rejudge', label: '重判' },
+    { code: 'violation', label: '违规' },
+  ],
+  xc_award_level: [
+    { code: 'none', label: '未获奖' },
+    { code: 'gold', label: '金奖' },
+    { code: 'silver', label: '银奖' },
+    { code: 'bronze', label: '铜奖' },
+    { code: 'honorable', label: '优胜奖' },
+    { code: 'special', label: '单项奖' },
+  ],
+  xc_info_type: [
+    { code: 'notice', label: '赛事公告' },
+    { code: 'rule', label: '竞赛规则' },
+    { code: 'site', label: '赛站资料' },
+    { code: 'calendar', label: '赛事日历' },
+    { code: 'result', label: '历史成绩' },
+  ],
+  xc_info_status: [
+    { code: 'draft', label: '草稿' },
+    { code: 'published', label: '已发布' },
+    { code: 'offline', label: '已下线' },
+  ],
 };
 
 function dictOptions(type) {

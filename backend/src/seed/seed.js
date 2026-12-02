@@ -2232,6 +2232,176 @@ function main() {
     }
   }
 
+  /* ------------------------------------------------------------------ 22.30 v1.8 主题讨论 9：XCPC 比赛管理（网络预选 / 资格 / 赛站 / 准备 / 跟踪 / 档案 / 信息库） */
+  const xcSeasonId = db.insert('xc_season', {
+    code: 'XCPC-2026', name: '2026-2027 赛季 XCPC 赛事', term_code: TERM, year: 2026,
+    level: 'regional', start_date: d(-60), end_date: d(120), quota_total: 4, status: 'running',
+    note: '覆盖网络预选赛 → 正赛资格 → 赛站分配 → 参赛准备 → 赛况跟踪 → 成果归档全流程',
+  }, null);
+
+  /* 22.30.1 两场网络预选赛：一场已发布成绩、一场报名中（1/4/6/34 楼） */
+  const netPublishedId = db.insert('xc_net', {
+    season_id: xcSeasonId, code: 'NET-2026-01', name: '2026 赛季第一场网络预选赛', platform: 'Codeforces Gym',
+    contest_date: d(-30), signup_start: d(-45), signup_end: d(-38), quota_per_school: 3,
+    rule_note: '5 小时 13 题，按解题数降序、罚时升序排名；同解题数按最后一次有效提交时间', status: 'published',
+    leaderboard_at: d(-30),
+  }, null);
+  const netOpenId = db.insert('xc_net', {
+    season_id: xcSeasonId, code: 'NET-2026-02', name: '2026 赛季第二场网络预选赛', platform: '牛客竞赛',
+    contest_date: d(7), signup_start: d(-3), signup_end: d(3), quota_per_school: 3,
+    rule_note: '校内队伍统一报名，账号由竞赛部发放', status: 'signup',
+  }, null);
+
+  const xcTeams = db.all('SELECT * FROM team_team WHERE is_deleted=0 ORDER BY id LIMIT 4');
+  const xcCaptainOf = (teamId) => {
+    const r = db.get("SELECT m.name FROM team_member tm JOIN mem_member m ON m.id=tm.member_id WHERE tm.team_id=? AND tm.role='captain' AND tm.status='active' AND tm.is_deleted=0 LIMIT 1", [teamId]);
+    return r ? r.name : null;
+  };
+  const netTeams = xcTeams.map((t, i) => {
+    const approved = i < 3;
+    return db.insert('xc_net_team', {
+      net_id: netPublishedId, team_id: t.id, team_name: t.name, school: '中南民族大学',
+      captain_name: xcCaptainOf(t.id), member_count: 3,
+      account: `xcpc2026_${String(i + 1).padStart(2, '0')}`, signup_at: d(-44),
+      review_status: approved ? 'approved' : 'pending', quota_slot: approved ? i + 1 : 0,
+      checked_in: approved ? 1 : 0, checkin_at: approved ? d(-30) : null,
+      rank_no: null,
+    }, null);
+  });
+  const scoreRows = [
+    { solved: 9, penalty: 812 }, { solved: 7, penalty: 640 }, { solved: 7, penalty: 933 },
+  ];
+  netTeams.slice(0, 3).forEach((tid, i) => {
+    const s = scoreRows[i];
+    db.insert('xc_net_score', {
+      net_id: netPublishedId, net_team_id: tid, solved: s.solved, penalty: s.penalty,
+      score: s.solved * 100 - s.penalty, rank_no: i + 1, source: 'import', import_batch: 'IMP-2026-01',
+      review_status: i === 1 ? 'pending' : 'approved', appeal_note: i === 1 ? '第 2 队申诉 D 题重判' : null, published: 1,
+    }, null);
+    db.update('xc_net_team', tid, { rank_no: i + 1 }, null);
+  });
+  const openTeam = db.insert('xc_net_team', {
+    net_id: netOpenId, team_id: xcTeams[3] ? xcTeams[3].id : null, team_name: xcTeams[3] ? xcTeams[3].name : '越界访问',
+    school: '中南民族大学', captain_name: '林晓', member_count: 3, account: null,
+    signup_at: d(-2), review_status: 'approved', quota_slot: 1,
+  }, null);
+  if (netTeams[3]) db.insert('xc_member_log', {
+    net_team_id: netTeams[3], change_type: 'swap', old_member: '原队员 A', new_member: '林晓',
+    reason: '原队员课程冲突，赛前申请换人', status: 'approved',
+  }, null);
+
+  /* 22.30.2 正赛资格：4 队按权重排序，覆盖候选 / 公示 / 异议 / 确认（4/27/41/44 楼） */
+  const xcWeights = { net: 0.5, camp: 0.3, daily: 0.2 };
+  const qualDefs = [
+    { rank: 1, net: 90, camp: 88, daily: 86, status: 'confirmed', remark: '拟出线' },
+    { rank: 2, net: 96, camp: 82, daily: 80, status: 'publicity', remark: '拟出线' },
+    { rank: 3, net: 78, camp: 90, daily: 84, status: 'objection', remark: '候补' },
+    { rank: 4, net: 70, camp: 76, daily: 72, status: 'candidate', remark: '候补' },
+  ];
+  const qualIds = qualDefs.map((q) => {
+    const team = xcTeams[q.rank - 1] || { name: `XCPC 候选队 ${q.rank}` };
+    const total = Math.round((q.net * xcWeights.net + q.camp * xcWeights.camp + q.daily * xcWeights.daily) * 10) / 10;
+    return db.insert('xc_qualify', {
+      season_id: xcSeasonId, team_id: team.id || null, team_name: team.name, net_score: q.net,
+      camp_score: q.camp, daily_score: q.daily, weight_json: JSON.stringify(xcWeights),
+      total_score: total, rank_no: q.rank, status: q.status, remark: q.remark,
+      publicity_start: q.status === 'publicity' ? d(-2) : null, publicity_end: q.status === 'publicity' ? d(1) : null,
+      objection_note: q.status === 'objection' ? '对暑期集训考勤统计有异议，申请复核 8 月 12 日签到记录' : null,
+      notify_at: q.status === 'confirmed' ? d(-1) : null,
+    }, null);
+  });
+
+  /* 22.30.3 赛站与分配：上海 / 南京，一名额已满（5/9/18/26/37 楼） */
+  const siteShId = db.insert('xc_site', {
+    season_id: xcSeasonId, code: 'SITE-SH', name: 'ICPC 上海站', city: '上海', host: '上海大学',
+    quota: 3, difficulty: 4, cutline: 6, contest_date: d(45), fee: 500, status: 'open',
+    note: '区域赛正式赛站，按学校名额推荐',
+  }, null);
+  const siteNjId = db.insert('xc_site', {
+    season_id: xcSeasonId, code: 'SITE-NJ', name: 'ICPC 南京站', city: '南京', host: '南京大学',
+    quota: 2, difficulty: 3, cutline: 5, contest_date: d(52), fee: 450, status: 'open',
+    note: '区域赛正式赛站，适合首次参赛队伍',
+  }, null);
+  const allocA = db.insert('xc_site_alloc', {
+    site_id: siteShId, qualify_id: qualIds[0], team_id: xcTeams[0] ? xcTeams[0].id : null,
+    team_name: qualDefs[0] ? (xcTeams[0] ? xcTeams[0].name : '银翼战队') : '', pref_no: 1, mode: 'auto',
+    status: 'confirmed', alloc_note: '第一志愿录取', confirmed_at: d(-1),
+  }, null);
+  const allocB = db.insert('xc_site_alloc', {
+    site_id: siteNjId, qualify_id: qualIds[1], team_id: xcTeams[1] ? xcTeams[1].id : null,
+    team_name: xcTeams[1] ? xcTeams[1].name : '三旬不减', pref_no: 2, mode: 'auto',
+    status: 'allocated', alloc_note: '第一志愿上海站名额已满，顺延第二志愿',
+  }, null);
+  db.insert('xc_site_alloc', {
+    site_id: siteNjId, qualify_id: qualIds[2], team_id: xcTeams[2] ? xcTeams[2].id : null,
+    team_name: xcTeams[2] ? xcTeams[2].name : '越界访问', pref_no: 1, mode: 'manual',
+    status: 'pref', alloc_note: '资格尚在异议复核，暂不分配',
+  }, null);
+
+  /* 22.30.4 参赛准备：回执 / 材料 / 行程 / 费用登记 / 风险（15/21/26/32/43 楼） */
+  db.insert('xc_prep', {
+    season_id: xcSeasonId, team_id: xcTeams[0] ? xcTeams[0].id : null, team_name: xcTeams[0] ? xcTeams[0].name : '银翼战队',
+    site_id: siteShId, receipt_status: 'confirmed',
+    material_json: JSON.stringify({ idCard: '已核验', studentCard: '已核验', insurance: '已购买' }),
+    trip_json: JSON.stringify({ train: 'G1722 武汉→上海虹桥', depart: d(44), back: d(47) }),
+    hotel_json: JSON.stringify({ name: '上海大学附近协议酒店', nights: 2, rooms: 2 }),
+    visa_status: 'na', fee_amount: 1500, fee_note: '报名费 500 + 住宿 700 + 交通 300，先登记后统一结算',
+    mobilize_at: d(40), risk_level: 'low', status: 'ready',
+  }, null);
+  db.insert('xc_prep', {
+    season_id: xcSeasonId, team_id: xcTeams[1] ? xcTeams[1].id : null, team_name: xcTeams[1] ? xcTeams[1].name : '三旬不减',
+    site_id: siteNjId, receipt_status: 'submitted',
+    material_json: JSON.stringify({ idCard: '已核验', studentCard: '待补交', insurance: '待购买' }),
+    trip_json: JSON.stringify({ train: '待定', depart: d(51) }), hotel_json: JSON.stringify({ name: '待定' }),
+    visa_status: 'na', fee_amount: 900, fee_note: '仅登记报名费与住宿', mobilize_at: d(48),
+    risk_level: 'mid', risk_note: '学生证与保险未齐，需赛前一周补齐', status: 'preparing',
+  }, null);
+  db.insert('xc_prep', {
+    season_id: xcSeasonId, team_id: xcTeams[2] ? xcTeams[2].id : null, team_name: xcTeams[2] ? xcTeams[2].name : '越界访问',
+    site_id: null, receipt_status: 'none', material_json: '{}', trip_json: '{}', hotel_json: '{}',
+    visa_status: 'na', fee_amount: 0, risk_level: 'high',
+    risk_note: '资格异议未闭环、赛站未定，无法确认行程', status: 'preparing',
+  }, null);
+
+  /* 22.30.5 赛况快照与赛后复盘（1/4/21/26/45 楼） */
+  db.insert('xc_track', {
+    season_id: xcSeasonId, team_id: xcTeams[0] ? xcTeams[0].id : null, team_name: xcTeams[0] ? xcTeams[0].name : '银翼战队',
+    site_id: siteShId, stage: 'official', snapshot_at: `${d(0)} 12:30:00`, solved: 6, penalty: 512, rank_no: 18,
+    abnormal_type: 'none', warn_level: 'info', abnormal_note: '前 2 小时 4 题，节奏正常',
+  }, null);
+  db.insert('xc_track', {
+    season_id: xcSeasonId, team_id: xcTeams[1] ? xcTeams[1].id : null, team_name: xcTeams[1] ? xcTeams[1].name : '三旬不减',
+    site_id: siteNjId, stage: 'warmup', snapshot_at: `${d(-1)} 20:10:00`, solved: 3, penalty: 388, rank_no: 40,
+    abnormal_type: 'penalty', warn_level: 'warn', abnormal_note: 'C 题连续 5 次罚时，疑似题意误读',
+  }, null);
+  db.insert('xc_review', {
+    season_id: xcSeasonId, team_id: xcTeams[0] ? xcTeams[0].id : null, team_name: xcTeams[0] ? xcTeams[0].name : '银翼战队',
+    site_id: siteShId, summary: '上海站 6 题，排名 18，达到赛前目标下限',
+    problems: '中档题读题慢，图论题模板不熟，最后 40 分钟无有效提交',
+    lessons: '赛前按题型分工，图论与数据结构模板各准备一份可打印版本',
+    next_plan: '南京站前完成 3 场 5 小时模拟，重点练中档题读题与分工', report_url: null,
+  }, null);
+
+  /* 22.30.6 成果档案：金银优胜 + 证书核验状态（11/16/22/31/45 楼） */
+  const awardDefs = [
+    { team: xcTeams[0] ? xcTeams[0].name : '银翼战队', level: 'gold', name: 'ICPC 上海站 金奖', cert: 'CERT-2026-SH-G01', verified: 1 },
+    { team: xcTeams[1] ? xcTeams[1].name : '三旬不减', level: 'silver', name: 'ICPC 南京站 银奖', cert: 'CERT-2026-NJ-S02', verified: 1 },
+    { team: xcTeams[2] ? xcTeams[2].name : '越界访问', level: 'bronze', name: 'ICPC 南京站 铜奖', cert: 'CERT-2026-NJ-B03', verified: 0 },
+  ];
+  awardDefs.forEach((a) => db.insert('xc_archive', {
+    season_id: xcSeasonId, team_id: null, team_name: a.team, member_names: '林晓、周晨、陈一',
+    site_id: a.level === 'gold' ? siteShId : siteNjId, award_level: a.level, award_name: a.name,
+    cert_no: a.cert, cert_url: null, cert_verified: a.verified, archive_year: 2026, tags: '区域赛,团体',
+  }, null));
+
+  /* 22.30.7 赛事信息库：公告 / 规则 / 赛站资料 / 日历（4/19/21/38/45 楼） */
+  [
+    { info_type: 'notice', title: '2026-2027 赛季 XCPC 报名与选拔安排', pinned: 1, content: '第一场网络预选赛已结束，第二场报名开放至本周日；正赛资格按预选赛 50% + 集训 30% + 日常模拟 20% 加权。' },
+    { info_type: 'rule', title: 'XCPC 校内选拔与赛站分配规则（2026 版）', content: '名额按学校配额与加权排名确定；志愿最多填 3 个赛站；同一天赛站不可重复选择；名额满后进入候补。' },
+    { info_type: 'site', title: 'ICPC 上海站参赛指南', site_id: siteShId, content: '报到地点上海大学宝山校区，需携带身份证、学生证、保险凭证；现场提供打印与热身赛。' },
+    { info_type: 'calendar', title: '第二场网络预选赛（牛客）', content: '比赛时间见赛程，账号赛前一天发放。' },
+  ].forEach((i) => db.insert('xc_info', { season_id: xcSeasonId, publish_at: d(-10), status: 'published', ...i }, null));
+
   console.log('[seed] 完成，数据量统计：');
   ['mem_member', 'mem_apply', 'mem_cert', 'qb_knowledge', 'qb_problem', 'trn_task', 'trn_assignment', 'trn_checkin', 'trn_score',
     'camp_camp', 'camp_schedule', 'team_team', 'ct_contest', 'ct_result', 'ct_fee_record', 'asm_record',
@@ -2244,7 +2414,9 @@ function main() {
     'camp_roster_lock', 'camp_roster_change', 'camp_elimination', 'camp_fee_plan', 'camp_fee_payment', 'camp_stay_apply',
     'camp_outing', 'camp_blacklist', 'camp_mentor_slot', 'camp_mentor_log', 'camp_entry_test', 'camp_team_rule', 'camp_daily_report',
     'team_eval_model', 'team_eval', 'team_profile', 'team_apply', 'team_apply_confirm', 'team_change', 'team_archive',
-    'team_rank_batch', 'team_rank', 'team_qual', 'team_qual_item'].forEach((t) =>
+    'team_rank_batch', 'team_rank', 'team_qual', 'team_qual_item',
+    'xc_season', 'xc_net', 'xc_net_team', 'xc_net_score', 'xc_qualify', 'xc_site', 'xc_site_alloc',
+    'xc_prep', 'xc_track', 'xc_review', 'xc_archive', 'xc_info', 'xc_member_log'].forEach((t) =>
     console.log(`   ${t.padEnd(20)} ${db.value(`SELECT COUNT(*) AS c FROM ${t}`)}`));
   console.log('\n[seed] 演示账号：admin/admin123, president/123456, coach/123456, director/123456, member/123456, observer/123456');
   console.log('[seed] 启动服务：npm start  →  http://localhost:5178');

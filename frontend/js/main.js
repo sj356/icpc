@@ -13,8 +13,9 @@ import contestgov from './views/contestgov.js';
 import nxcgov from './views/nxcgov.js';
 import summergov from './views/summergov.js';
 import teamgov from './views/teamgov.js';
+import xcpcgov from './views/xcpcgov.js';
 
-const VIEWS = { ...core, ...people, ...content, ...events, ...intel, ...library, ...trngov, ...campgov, ...contestgov, ...nxcgov, ...summergov, ...teamgov };
+const VIEWS = { ...core, ...people, ...content, ...events, ...intel, ...library, ...trngov, ...campgov, ...contestgov, ...nxcgov, ...summergov, ...teamgov, ...xcpcgov };
 
 const MENU = [
   { group: '总览', items: [{ key: 'dashboard', label: '工作台' }] },
@@ -51,6 +52,7 @@ const MENU = [
     { key: 'contests', label: '竞赛与报名', any: ['ct:read'] },
     { key: 'fees', label: '报销台账', any: ['ct:fee:read'] },
     { key: 'contestgov', label: '赛事治理台', any: ['ct:read'] },
+    { key: 'xcpcgov', label: 'XCPC 赛事管理', any: ['xc:read'] },
     { key: 'nxcgov', label: '非 XCPC 报名治理', any: ['ct:read'] },
   ] },
   { group: '画像与考核', items: [

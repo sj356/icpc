@@ -1,7 +1,7 @@
 -- =============================================================================
 -- ICPC 协会管理系统 · MySQL 8.0 同构 DDL（由 SQLite 运行库自动镜像生成）
 -- 生成脚本：backend/test/mysql-ddl.js      源结构：data/icpc.db（迁移 001~008 全量应用后的运行库）
--- 表 128 张 / 索引 110 条 / 域 13 个
+-- 表 141 张 / 索引 130 条 / 域 13 个
 --
 -- 与运行库（node:sqlite）的对应关系与差异：
 --   1) 表名、列名、默认值、索引名完全一致；仅做类型收敛：
@@ -2841,7 +2841,290 @@ CREATE TABLE IF NOT EXISTS `trn_task_template` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
 
--- ── 索引（110 条，与 SQLite 同名同列）──
+-- ┌────────────────────────────────────────────────────────────
+-- │ 其他　13 张表
+-- └────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS `xc_archive` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `season_id` BIGINT NOT NULL,
+  `team_id` BIGINT,
+  `team_name` VARCHAR(128) NOT NULL,
+  `member_names` VARCHAR(255),
+  `site_id` BIGINT,
+  `award_level` VARCHAR(64),
+  `award_name` VARCHAR(128),
+  `cert_no` VARCHAR(255),
+  `cert_url` VARCHAR(255),
+  `cert_verified` INT NOT NULL DEFAULT 0,
+  `archive_year` INT,
+  `tags` VARCHAR(255),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='xc_archive';
+
+CREATE TABLE IF NOT EXISTS `xc_info` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `season_id` BIGINT,
+  `info_type` VARCHAR(64) NOT NULL DEFAULT 'notice',
+  `title` VARCHAR(255) NOT NULL,
+  `content` TEXT,
+  `site_id` BIGINT,
+  `publish_at` DATETIME,
+  `expire_at` DATETIME,
+  `pinned` INT NOT NULL DEFAULT 0,
+  `status` VARCHAR(64) NOT NULL DEFAULT 'published',
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='xc_info';
+
+CREATE TABLE IF NOT EXISTS `xc_member_log` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `net_team_id` BIGINT NOT NULL,
+  `change_type` VARCHAR(64) NOT NULL DEFAULT 'swap',
+  `old_member` VARCHAR(255),
+  `new_member` VARCHAR(255),
+  `reason` TEXT,
+  `status` VARCHAR(64) NOT NULL DEFAULT 'pending',
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='xc_member_log';
+
+CREATE TABLE IF NOT EXISTS `xc_net` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `season_id` BIGINT NOT NULL,
+  `code` VARCHAR(64) NOT NULL UNIQUE,
+  `name` VARCHAR(128) NOT NULL,
+  `platform` VARCHAR(255),
+  `contest_date` DATE,
+  `signup_start` VARCHAR(255),
+  `signup_end` VARCHAR(255),
+  `quota_per_school` INT NOT NULL DEFAULT 0,
+  `rule_note` TEXT,
+  `status` VARCHAR(64) NOT NULL DEFAULT 'draft',
+  `leaderboard_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='xc_net';
+
+CREATE TABLE IF NOT EXISTS `xc_net_score` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `net_id` BIGINT NOT NULL,
+  `net_team_id` BIGINT NOT NULL,
+  `solved` INT NOT NULL DEFAULT 0,
+  `penalty` INT NOT NULL DEFAULT 0,
+  `score` DECIMAL(10,2) NOT NULL DEFAULT 0,
+  `rank_no` INT,
+  `source` VARCHAR(64) NOT NULL DEFAULT 'manual',
+  `import_batch` VARCHAR(255),
+  `review_status` VARCHAR(64) NOT NULL DEFAULT 'none',
+  `appeal_note` TEXT,
+  `published` INT NOT NULL DEFAULT 0,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='xc_net_score';
+
+CREATE TABLE IF NOT EXISTS `xc_net_team` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `net_id` BIGINT NOT NULL,
+  `team_id` BIGINT,
+  `team_name` VARCHAR(128) NOT NULL,
+  `school` VARCHAR(255),
+  `captain_name` VARCHAR(128),
+  `member_count` INT NOT NULL DEFAULT 0,
+  `account` VARCHAR(255),
+  `signup_at` DATETIME,
+  `review_status` VARCHAR(64) NOT NULL DEFAULT 'pending',
+  `review_note` TEXT,
+  `quota_slot` INT NOT NULL DEFAULT 0,
+  `checked_in` INT NOT NULL DEFAULT 0,
+  `checkin_at` DATETIME,
+  `violation_type` VARCHAR(64),
+  `violation_note` TEXT,
+  `rank_no` INT,
+  `seed_no` INT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='xc_net_team';
+
+CREATE TABLE IF NOT EXISTS `xc_prep` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `season_id` BIGINT NOT NULL,
+  `team_id` BIGINT,
+  `team_name` VARCHAR(128) NOT NULL,
+  `site_id` BIGINT,
+  `receipt_status` VARCHAR(64) NOT NULL DEFAULT 'none',
+  `material_json` TEXT,
+  `trip_json` TEXT,
+  `hotel_json` TEXT,
+  `visa_status` VARCHAR(64) NOT NULL DEFAULT 'na',
+  `fee_amount` DECIMAL(10,2) NOT NULL DEFAULT 0,
+  `fee_note` TEXT,
+  `mobilize_at` DATETIME,
+  `risk_level` VARCHAR(64) NOT NULL DEFAULT 'low',
+  `risk_note` TEXT,
+  `status` VARCHAR(64) NOT NULL DEFAULT 'preparing',
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='xc_prep';
+
+CREATE TABLE IF NOT EXISTS `xc_qualify` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `season_id` BIGINT NOT NULL,
+  `team_id` BIGINT,
+  `team_name` VARCHAR(128) NOT NULL,
+  `net_score` DECIMAL(10,2) NOT NULL DEFAULT 0,
+  `camp_score` DECIMAL(10,2) NOT NULL DEFAULT 0,
+  `daily_score` DECIMAL(10,2) NOT NULL DEFAULT 0,
+  `weight_json` TEXT,
+  `total_score` DECIMAL(10,2) NOT NULL DEFAULT 0,
+  `rank_no` INT,
+  `status` VARCHAR(64) NOT NULL DEFAULT 'candidate',
+  `publicity_start` VARCHAR(255),
+  `publicity_end` VARCHAR(255),
+  `objection_note` TEXT,
+  `notify_at` DATETIME,
+  `remark` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='xc_qualify';
+
+CREATE TABLE IF NOT EXISTS `xc_review` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `season_id` BIGINT NOT NULL,
+  `team_id` BIGINT,
+  `team_name` VARCHAR(128) NOT NULL,
+  `site_id` BIGINT,
+  `summary` TEXT,
+  `problems` VARCHAR(255),
+  `lessons` VARCHAR(255),
+  `next_plan` VARCHAR(255),
+  `report_url` VARCHAR(255),
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='xc_review';
+
+CREATE TABLE IF NOT EXISTS `xc_season` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(64) NOT NULL UNIQUE,
+  `name` VARCHAR(128) NOT NULL,
+  `term_code` VARCHAR(64) NOT NULL,
+  `year` INT NOT NULL,
+  `level` VARCHAR(64) NOT NULL DEFAULT 'regional',
+  `start_date` DATE,
+  `end_date` DATE,
+  `quota_total` INT NOT NULL DEFAULT 0,
+  `status` VARCHAR(64) NOT NULL DEFAULT 'draft',
+  `note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='xc_season';
+
+CREATE TABLE IF NOT EXISTS `xc_site` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `season_id` BIGINT NOT NULL,
+  `code` VARCHAR(64) NOT NULL UNIQUE,
+  `name` VARCHAR(128) NOT NULL,
+  `city` VARCHAR(255),
+  `host` VARCHAR(255),
+  `quota` INT NOT NULL DEFAULT 0,
+  `difficulty` INT NOT NULL DEFAULT 3,
+  `cutline` INT,
+  `contest_date` DATE,
+  `fee` DOUBLE NOT NULL DEFAULT 0,
+  `status` VARCHAR(64) NOT NULL DEFAULT 'open',
+  `note` TEXT,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='xc_site';
+
+CREATE TABLE IF NOT EXISTS `xc_site_alloc` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `site_id` BIGINT NOT NULL,
+  `qualify_id` BIGINT NOT NULL,
+  `team_id` BIGINT,
+  `team_name` VARCHAR(128) NOT NULL,
+  `pref_no` INT NOT NULL DEFAULT 1,
+  `mode` VARCHAR(255) NOT NULL DEFAULT 'manual',
+  `status` VARCHAR(64) NOT NULL DEFAULT 'pref',
+  `alloc_note` TEXT,
+  `change_reason` TEXT,
+  `confirmed_at` DATETIME,
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='xc_site_alloc';
+
+CREATE TABLE IF NOT EXISTS `xc_track` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `season_id` BIGINT NOT NULL,
+  `team_id` BIGINT,
+  `team_name` VARCHAR(128) NOT NULL,
+  `site_id` BIGINT,
+  `stage` VARCHAR(255) NOT NULL DEFAULT 'official',
+  `snapshot_at` DATETIME,
+  `solved` INT NOT NULL DEFAULT 0,
+  `penalty` INT NOT NULL DEFAULT 0,
+  `rank_no` INT,
+  `abnormal_type` VARCHAR(64),
+  `abnormal_note` TEXT,
+  `warn_level` VARCHAR(64) NOT NULL DEFAULT 'none',
+  `created_by` VARCHAR(255) COMMENT '创建人（用户名）',
+  `created_at` DATETIME COMMENT '创建时间',
+  `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
+  `updated_at` DATETIME COMMENT '更新时间',
+  `is_deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='xc_track';
+
+-- ── 索引（130 条，与 SQLite 同名同列）──
 -- 表达式索引按 MySQL 8.0.13+ 函数键写法输出（表达式外层加括号）
 --
 CREATE INDEX `idx_alert_member` ON `trn_alert` (`member_id`, `status`);
@@ -2913,6 +3196,24 @@ CREATE INDEX `idx_teameval` ON `team_eval` (`term_code`, `status`);
 CREATE INDEX `idx_teamprofile_role` ON `team_profile` (`intent_role`);
 CREATE INDEX `idx_testcase_problem` ON `qb_testcase` (`problem_id`);
 CREATE INDEX `idx_wrongbook_member` ON `qb_wrong_book` (`member_id`, `is_mastered`);
+CREATE INDEX `ix_xc_alloc_qual` ON `xc_site_alloc` (`qualify_id`);
+CREATE INDEX `ix_xc_alloc_site` ON `xc_site_alloc` (`site_id`, `status`);
+CREATE INDEX `ix_xc_archive_season` ON `xc_archive` (`season_id`, `award_level`);
+CREATE INDEX `ix_xc_archive_team` ON `xc_archive` (`team_id`);
+CREATE INDEX `ix_xc_info_season` ON `xc_info` (`season_id`, `info_type`, `status`);
+CREATE INDEX `ix_xc_member_log_team` ON `xc_member_log` (`net_team_id`, `status`);
+CREATE INDEX `ix_xc_net_season` ON `xc_net` (`season_id`, `status`);
+CREATE INDEX `ix_xc_net_team_net` ON `xc_net_team` (`net_id`, `review_status`);
+CREATE INDEX `ix_xc_net_team_team` ON `xc_net_team` (`team_id`);
+CREATE INDEX `ix_xc_prep_season` ON `xc_prep` (`season_id`, `status`);
+CREATE INDEX `ix_xc_prep_team` ON `xc_prep` (`team_id`);
+CREATE INDEX `ix_xc_qual_season` ON `xc_qualify` (`season_id`, `status`);
+CREATE INDEX `ix_xc_qual_team` ON `xc_qualify` (`team_id`);
+CREATE INDEX `ix_xc_review_season` ON `xc_review` (`season_id`);
+CREATE INDEX `ix_xc_score_net` ON `xc_net_score` (`net_id`, `rank_no`);
+CREATE INDEX `ix_xc_site_season` ON `xc_site` (`season_id`, `status`);
+CREATE INDEX `ix_xc_track_season` ON `xc_track` (`season_id`, `site_id`);
+CREATE INDEX `ix_xc_track_team` ON `xc_track` (`team_id`);
 CREATE UNIQUE INDEX `uq_campbl` ON `camp_blacklist` (`member_id`, `effective_from`);
 CREATE UNIQUE INDEX `uq_campfeepay` ON `camp_fee_payment` (`camp_id`, `member_id`, `item`);
 CREATE UNIQUE INDEX `uq_campfeeplan` ON `camp_fee_plan` (`camp_id`, `item`);
@@ -2954,5 +3255,7 @@ CREATE UNIQUE INDEX `uq_teamevalmodel` ON `team_eval_model` (`name`, `term_code`
 CREATE UNIQUE INDEX `uq_teamprofile` ON `team_profile` (`member_id`, `term_code`);
 CREATE UNIQUE INDEX `uq_teamqual` ON `team_qual` (`target_type`, `target_id`, `term_code`);
 CREATE UNIQUE INDEX `uq_teamrule` ON `camp_team_rule` (`camp_id`, `version`);
+CREATE UNIQUE INDEX `ux_xc_alloc` ON `xc_site_alloc` (`site_id`, `qualify_id`);
+CREATE UNIQUE INDEX `ux_xc_net_score` ON `xc_net_score` (`net_id`, `net_team_id`);
 
 SET FOREIGN_KEY_CHECKS = 1;

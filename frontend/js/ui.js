@@ -169,7 +169,7 @@ export async function formModal({ title, desc, fields, submitText, onSubmit, wid
     wrap.appendChild(holder);
   });
   form.appendChild(wrap);
-  const err = h('div', { class: 'login-msg' });
+  const err = h('div', { class: 'form-msg' });
   form.appendChild(err);
   const m = modal({ title, body: form, wide, footer: [
     h('button', { class: 'btn', text: '取消', onclick: () => m.close() }),

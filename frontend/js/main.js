@@ -78,14 +78,46 @@ function showLogin(msg) {
   api.store.token = '';
   el.app.classList.add('hidden');
   el.login.classList.remove('hidden');
-  if (msg) document.getElementById('login-msg').textContent = msg;
   const f = document.getElementById('login-form');
+  const box = document.getElementById('login-msg');
+  const btn = document.getElementById('login-btn');
+  setLoginMsg(box, msg);
+
+  // 演示账号 chip：点一下就把账号密码填进输入框，免得手敲
+  el.login.querySelectorAll('.acc-chip').forEach((chip) => {
+    chip.onclick = () => {
+      el.login.querySelectorAll('.acc-chip').forEach((c) => c.classList.remove('on'));
+      chip.classList.add('on');
+      f.username.value = chip.dataset.u;
+      f.password.value = chip.dataset.p;
+      setLoginMsg(box, '');
+      btn.focus();
+    };
+  });
+
   f.onsubmit = async (e) => {
     e.preventDefault();
     const fd = new FormData(f);
-    document.getElementById('login-msg').textContent = '';
-    try { await api.login(fd.get('username'), fd.get('password')); await boot(); } catch (err) { document.getElementById('login-msg').textContent = err.message; }
+    setLoginMsg(box, '');
+    btn.disabled = true;
+    const old = btn.textContent;
+    btn.textContent = '正在登录…';
+    try {
+      await api.login(fd.get('username'), fd.get('password'));
+      await boot();
+    } catch (err) {
+      setLoginMsg(box, err.message);
+      btn.disabled = false;
+      btn.textContent = old;
+      f.password.select();
+    }
   };
+}
+
+/* 登录提示框默认不占位，有内容才显示（错误态由 .on 控制） */
+function setLoginMsg(box, msg) {
+  box.textContent = msg || '';
+  box.classList.toggle('on', !!msg);
 }
 
 async function boot() {
@@ -154,7 +186,7 @@ async function route() {
     clear(el.view).appendChild(node || h('div', { class: 'muted', text: '（空页面）' }));
   } catch (e) {
     clear(el.view).appendChild(h('div', { class: 'card' }, h('div', { class: 'body' },
-      h('div', { class: 'login-msg', text: '加载失败：' + e.message }),
+      h('div', { class: 'err-box', text: '加载失败：' + e.message }),
       h('button', { class: 'btn', text: '重试', onclick: route }))));
   }
 }

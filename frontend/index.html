@@ -3,48 +3,80 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
 <title>ICPC 协会管理系统</title>
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
 
-<!-- 登录 -->
-<div class="login" id="login">
-  <div class="login-card">
-    <div class="login-brand">ICPC 协会管理系统</div>
-    <div class="login-sub">中南民族大学 ICPC 协会 · UML 与软件工程建模课程实践<br>会员管理 / 训练与题库 / 集训赛事 / 画像考核</div>
-    <form id="login-form">
-      <label>账号<input name="username" autocomplete="username" placeholder="admin"></label>
-      <label>密码<input name="password" type="password" autocomplete="current-password" placeholder="admin123"></label>
-      <button class="btn primary block" type="submit">登 录</button>
-    </form>
-    <div class="login-msg" id="login-msg"></div>
-    <div class="login-accounts">
-      演示账号（密码见括号）：<b>admin</b>(admin123) 超管 · <b>president</b>(123456) 会长 ·
-      <b>coach</b>(123456) 主教练 · <b>director</b>(123456) 部长 · <b>member</b>(123456) 会员 ·
-      <b>observer</b>(123456) 荣誉会员。不同角色菜单与可操作按钮不同。
+<!-- ================================================================== 登录 -->
+<div class="login-wrap" id="login">
+  <div class="login-box">
+
+    <div class="login-brand">
+      <span class="login-logo">ICPC</span>
+      <h1>协会训练与竞赛管理系统</h1>
+      <p>中南民族大学 ICPC 协会 · 《UML 与软件工程建模》需求分析实践</p>
+      <ul class="login-points">
+        <li><b>组织与人员</b>会员档案、招新八节点、异动申诉、电子会员证</li>
+        <li><b>知识与训练</b>难度校准、错题本、模拟赛套题、训练治理台</li>
+        <li><b>集训与赛事</b>寒暑假集训、校赛、非 XCPC 报名、XCPC 赛事</li>
+        <li><b>画像与推荐</b>能力雷达、薄弱点追踪、规则化推题、阶段路径</li>
+      </ul>
+      <div class="login-stats">
+        <span><b>11</b><i>主题收敛</i></span>
+        <span><b>30</b><i>业务模块</i></span>
+        <span><b>774</b><i>接口</i></span>
+        <span><b>1311</b><i>冒烟断言</i></span>
+      </div>
     </div>
+
+    <form id="login-form">
+      <div class="login-title">登录</div>
+      <div class="login-desc">本地演示环境，人员与成绩均为化名数据</div>
+      <label>账号<input name="username" autocomplete="username" placeholder="admin" required></label>
+      <label>密码<input name="password" type="password" autocomplete="current-password" placeholder="admin123" required></label>
+      <button class="btn primary block" id="login-btn" type="submit">登 录</button>
+      <div class="login-msg" id="login-msg"></div>
+
+      <div class="login-accounts">
+        <div class="login-acc-tip">演示账号 · 点一下自动填充（括号为密码）</div>
+        <div class="acc-list">
+          <button type="button" class="acc-chip" data-u="admin" data-p="admin123"><b>admin</b><i>超管</i></button>
+          <button type="button" class="acc-chip" data-u="president" data-p="123456"><b>president</b><i>会长</i></button>
+          <button type="button" class="acc-chip" data-u="vp" data-p="123456"><b>vp</b><i>副会长</i></button>
+          <button type="button" class="acc-chip" data-u="coach" data-p="123456"><b>coach</b><i>主教练</i></button>
+          <button type="button" class="acc-chip" data-u="director" data-p="123456"><b>director</b><i>部长</i></button>
+          <button type="button" class="acc-chip" data-u="member" data-p="123456"><b>member</b><i>会员</i></button>
+          <button type="button" class="acc-chip" data-u="observer" data-p="123456"><b>observer</b><i>荣誉会员</i></button>
+        </div>
+        <div class="login-tips">不同角色的菜单与可操作按钮不同：看治理台用 <b>coach</b>，看队员视角用 <b>member</b>，全只读用 <b>observer</b>。</div>
+      </div>
+    </form>
+
   </div>
 </div>
 
-<!-- 主体 -->
+<!-- ================================================================== 主体 -->
 <div class="app hidden" id="app">
   <aside class="side">
-    <div class="side-brand">ICPC 协会管理系统<small>Software Engineering Practice</small></div>
+    <div class="side-head"><span class="dot"></span>ICPC 协会管理系统<small>Software Engineering Practice</small></div>
     <nav class="nav" id="nav"></nav>
-    <div class="user-card" id="me-card"></div>
+    <div class="side-foot" id="me-card"></div>
   </aside>
 
   <main class="main">
     <header class="top">
       <div class="crumb" id="crumb"></div>
-      <input class="search" id="global-search" placeholder="全局搜索会员/题目（回车）">
-      <div class="spacer"></div>
-      <button class="icon-btn" id="btn-api" title="接口地图">API</button>
-      <button class="icon-btn" id="btn-bell" title="消息中心">铃<span class="dot hidden" id="unread-dot"></span></button>
-      <button class="icon-btn" id="btn-logout">退出</button>
+      <input class="search" id="global-search" placeholder="全局搜索会员 / 题目（回车）">
+      <div class="top-right">
+        <button class="icon-btn" id="btn-api" title="接口地图">API</button>
+        <button class="icon-btn" id="btn-bell" title="消息中心">铃<span class="badge-dot hidden" id="unread-dot"></span></button>
+        <button class="icon-btn wide" id="btn-logout">退出</button>
+      </div>
     </header>
     <section class="view" id="view"></section>
+    <footer class="foot">v1.10 · 演示数据由 <code>npm run reset</code> 重建 · 接口清单见 <code>backend/data/routes.txt</code></footer>
   </main>
 </div>
 

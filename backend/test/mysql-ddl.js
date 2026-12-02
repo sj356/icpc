@@ -1,13 +1,16 @@
 /**
  * 由 SQLite 实际库结构生成 MySQL 8.0 同构 DDL
- * 用法：node test/mysql-ddl.js   →  sql/schema-mysql.sql
+ * 用法：node test/mysql-ddl.js                          → 用演示库 data/icpc.db
+ *       ICPC_DB=<路径> node test/mysql-ddl.js            → 用指定库（冒烟库 / 临时重建库都能对账）
  * 说明：后端运行用 node:sqlite，本文件作为课程交付 / 迁移参考，字段与索引与运行库一一对应。
+ *      v1.11 起支持 ICPC_DB：之前这里写死 data/icpc.db，刚加的迁移列读不到，
+ *      必须删库重建才能刷新 DDL，演示库被占用时就会静默导出旧结构（本次就踩到了）。
  */
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('fs');
 const path = require('path');
 
-const dbPath = path.join(__dirname, '..', 'data', 'icpc.db');
+const dbPath = process.env.ICPC_DB || path.join(__dirname, '..', 'data', 'icpc.db');
 const out = path.join(__dirname, '..', 'sql', 'schema-mysql.sql');
 const db = new DatabaseSync(dbPath, { readOnly: true });
 
@@ -133,10 +136,19 @@ const tables = db.prepare("SELECT name, sql FROM sqlite_master WHERE type='table
 const indexes = db.prepare("SELECT name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY name").all();
 const countOf = (dk) => tables.filter((t) => (dk ? t.name.startsWith(dk) : !Object.keys(DOMAIN).some((k) => t.name.startsWith(k)))).length;
 
+const appliedMigrations = (() => {
+  // 台账表 schema_migrations 的列是 (name, applied_at)，文件名形如 013_plan_auto.sql
+  try {
+    const rows = db.prepare('SELECT name FROM schema_migrations ORDER BY name').all()
+      .map((r) => String(r.name).split('_')[0]);
+    if (!rows.length) return '迁移台账为空';
+    return `迁移 ${rows[0]}~${rows[rows.length - 1]}（共 ${rows.length} 支，取自 schema_migrations 台账）`;
+  } catch (e) { return '迁移台账不可读（库未 bootstrap）'; }
+})();
 const L = [];
 L.push('-- =============================================================================');
 L.push('-- ICPC 协会管理系统 · MySQL 8.0 同构 DDL（由 SQLite 运行库自动镜像生成）');
-L.push('-- 生成脚本：backend/test/mysql-ddl.js      源结构：data/icpc.db（迁移 001~008 全量应用后的运行库）');
+L.push(`-- 生成脚本：backend/test/mysql-ddl.js      源库：${path.basename(dbPath)}  ·  ${appliedMigrations}`);
 L.push('-- 表 ' + tables.length + ' 张 / 索引 ' + indexes.length + ' 条 / 域 ' + Object.keys(DOMAIN).length + ' 个');
 L.push('--');
 L.push('-- 与运行库（node:sqlite）的对应关系与差异：');

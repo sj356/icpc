@@ -10,6 +10,7 @@ const audit = require('../core/audit');
 const dict = require('../core/dict');
 const notify = require('../core/notify');
 const { currentTerm } = require('./organization');
+const profileModule = require('./profile');   // 复用 computeMastery：画像没生成时现算，避免自动计划因画像缺失直接失败
 
 const router = express.Router();
 
@@ -24,6 +25,12 @@ router.get('/training/plans', auth.authMiddleware, auth.requirePerm('trn:read'),
   result.list = result.list.map((p) => ({
     ...p,
     planTypeLabel: dict.dictLabel('plan_type', p.plan_type),
+    // v1.11：来源与确认信息（答辩关键词「手动自动训练计划」的可见口径）
+    source: p.source || 'manual',
+    sourceLabel: dict.dictLabel('trn_plan_source', p.source || 'manual'),
+    needConfirm: p.source === 'auto' && p.status === 'draft',
+    reviewedByName: p.reviewed_by ? (db.get('SELECT name FROM mem_member WHERE id=?', [p.reviewed_by]) || {}).name || null : null,
+    basis: (() => { try { return p.basis_json ? JSON.parse(p.basis_json) : null; } catch (e) { return null; } })(),
     owner: db.get('SELECT id,name FROM mem_member WHERE id=?', [p.owner_member_id]),
     taskCount: Number(db.value('SELECT COUNT(*) AS c FROM trn_task WHERE plan_id=? AND is_deleted=0', [p.id]) || 0),
     doneRate: (() => {
@@ -57,6 +64,185 @@ router.patch('/training/plans/:id', auth.authMiddleware, auth.requirePerm('trn:u
   db.update('trn_plan', p.id, data, req.user);
   audit.log(req.user, 'UPDATE', 'trainingPlans', p.id, { after: data }, req);
   return ok(res, { id: p.id });
+}));
+
+/* -------------------------------------------------- 自动生成训练计划（v1.11） */
+/**
+ * 需求：答辩关键词「手动自动训练计划」。一期只有手动计划 + 逐题推荐采纳（单条成任务），
+ *      整份周期计划的自动生成是缺口（recgov.js 的暂缓清单第 2 条）。
+ * 口径（与主题 11 一致）：**选题可自动，计划必须教练确认才下发**——本接口只产出草稿
+ *      （plan.status='draft'、task.status='draft'、不写 trn_assignment），教练点确认下发后
+ *      才 published + 按范围下发。自动生成依据写进 basis_json，全程可解释、可复盘。
+ * 算法（纯规则，不接外部模型）：
+ *   1) 取目标人群每人 computeMastery 的叶子知识点掌握度，按人取平均；
+ *   2) 掌握度 < 80 视为薄弱，升序取前 weakTop 个知识点；
+ *   3) 难度按掌握度分档（<40→L2、<60→L3、其余→L4，与 recgov.js pickLevel 同阈值）；
+ *   4) 候选题取该知识点下 approved 且难度在 ±1 区间的题，排除目标人群全部做过的题；
+ *   5) 按天轮转知识点，每天 perDay 题，题不够就顺延下一知识点（不为凑数重复出题）。
+ */
+function targetMemberIds(body) {
+  if (Array.isArray(body.memberIds) && body.memberIds.length) {
+    const ph = body.memberIds.map(() => '?').join(',');
+    return db.all(`SELECT id FROM mem_member WHERE id IN (${ph}) AND is_deleted=0 AND member_status IN ('active','probation')`, body.memberIds).map((r) => r.id);
+  }
+  if (body.deptId) return db.all("SELECT id FROM mem_member WHERE dept_id=? AND is_deleted=0 AND member_status IN ('active','probation')", [body.deptId]).map((r) => r.id);
+  if (body.tier) return db.all("SELECT id FROM mem_member WHERE is_deleted=0 AND member_status IN ('active','probation') AND IFNULL(tier,'rookie')=?", [body.tier]).map((r) => r.id);
+  return db.all("SELECT id FROM mem_member WHERE is_deleted=0 AND member_status='active' AND member_type='formal'").map((r) => r.id);
+}
+
+router.post('/training/plans/generate', auth.authMiddleware, auth.requirePerm('trn:create'), wrap((req, res) => {
+  const days = Number(req.body.days || 7);
+  const perDay = Number(req.body.perDay || 3);
+  const weakTop = Number(req.body.weakTop || 5);
+  if (!(days >= 1 && days <= 30)) throw new ApiError(`生成周期需在 1~30 天之间（当前 ${days}）`, 40473);
+  if (!(perDay >= 1 && perDay <= 10)) throw new ApiError(`每日题量需在 1~10 之间（当前 ${perDay}）`, 40474);
+  if (!(weakTop >= 1 && weakTop <= 10)) throw new ApiError(`薄弱知识点数量需在 1~10 之间（当前 ${weakTop}）`, 40474);
+  const memberIds = targetMemberIds(req.body);
+  if (!memberIds.length) throw new ApiError('按所选范围找不到可生成计划的在册会员', 40092);
+
+  // 1) 每人掌握度取平均；2) 挑薄弱知识点
+  const agg = new Map();
+  for (const mid of memberIds) {
+    const { dims } = profileModule.computeMastery(mid);
+    Object.entries(dims).forEach(([name, d]) => {
+      if (!d || !d.id) return;
+      const cur = agg.get(d.id) || { id: d.id, name, sum: 0, n: 0 };
+      cur.sum += Number(d.mastery || 0); cur.n += 1;
+      agg.set(d.id, cur);
+    });
+  }
+  const nameOf = new Map(db.all('SELECT id, name, path FROM qb_knowledge WHERE is_deleted=0').map((k) => [k.id, k]));
+  const weak = [...agg.values()]
+    .map((v) => ({ id: v.id, name: (nameOf.get(v.id) || {}).name || '', path: (nameOf.get(v.id) || {}).path || '', mastery: Number((v.sum / Math.max(v.n, 1)).toFixed(1)) }))
+    .filter((k) => k.mastery < 80)
+    .sort((a, b) => a.mastery - b.mastery || a.id - b.id)
+    .slice(0, weakTop);
+  if (!weak.length) throw new ApiError('目标人群没有掌握度低于 80 的薄弱知识点，无需自动生成（可直接手动建计划）', 40475);
+
+  // 3) 难度分档；4) 候选题（排除全员做过的）
+  const levelOf = (m) => (m < 40 ? 2 : m < 60 ? 3 : 4);
+  const ph = memberIds.map(() => '?').join(',');
+  const everyoneDone = new Set(db.all(
+    `SELECT ti.problem_id AS pid FROM trn_assignment a JOIN trn_task_item ti ON ti.task_id=a.task_id AND ti.is_deleted=0
+     WHERE a.member_id IN (${ph}) AND a.status='done' AND ti.problem_id IS NOT NULL
+     GROUP BY ti.problem_id HAVING COUNT(DISTINCT a.member_id) >= ?`, [...memberIds, memberIds.length]).map((r) => r.pid));
+  const pools = weak.map((k) => {
+    const target = levelOf(k.mastery);
+    const rows = db.all(`SELECT p.id, p.title, CAST(p.difficulty AS INTEGER) AS difficulty FROM qb_problem p
+        JOIN qb_problem_knowledge k ON k.problem_id=p.id
+        WHERE p.is_deleted=0 AND p.status IN ('approved','published') AND k.knowledge_id=?
+          AND CAST(p.difficulty AS INTEGER) BETWEEN ? AND ?
+        ORDER BY ABS(CAST(p.difficulty AS INTEGER)-?) ASC, p.wrong_rate DESC, p.id ASC LIMIT 60`,
+      [k.id, Math.max(1, target - 1), Math.min(5, target + 1), target]);
+    return { ...k, target, queue: rows.filter((r) => !everyoneDone.has(r.id)) };
+  }).filter((k) => k.queue.length);
+  if (!pools.length) throw new ApiError('这些薄弱知识点下没有可用的已审核题目，自动生成失败（请检查题库审核状态）', 40475);
+
+  // 5) 轮转排题成一条队列，再按天切分：题不够就不硬凑天数，宁可少排一天，也不重复出题
+  const today = new Date();
+  const dayStr = (offset) => { const d = new Date(today); d.setDate(d.getDate() + offset); return d.toISOString().slice(0, 10); };
+  const queue = [];
+  const used = new Set();
+  for (let round = 0; round < 60; round += 1) {
+    let added = 0;
+    for (const pool of pools) {
+      const next = pool.queue.find((p) => !used.has(p.id));
+      if (!next) continue;
+      used.add(next.id);
+      queue.push({ problem: next, knowledge: pool });
+      added += 1;
+    }
+    if (!added) break;
+  }
+  const realDays = Math.max(1, Math.min(days, Math.ceil(queue.length / perDay)));
+  const plan = {
+    code: db.nextCode('trn_plan', 'code', 'TP', 4), name: req.body.name || `自动生成·${weak[0].name}等 ${weak.length} 项薄弱点（${realDays} 天）`,
+    plan_type: req.body.plan_type || 'term', term_code: req.body.term_code || currentTerm(),
+    owner_member_id: req.body.ownerMemberId || req.user.memberId || null,
+    start_date: dayStr(0), end_date: dayStr(realDays - 1),
+    goal: `依据能力画像自动生成：薄弱点 ${pools.map((p) => `${p.name}(${p.mastery})`).join('、')}；`
+      + `难度分档 L2<40≤L3<60≤L4<80；排除全员已完成题目 ${everyoneDone.size} 道`,
+    target_count: realDays * perDay, status: 'draft', remark: req.body.remark || '自动生成草稿，需教练确认后才下发',
+    source: 'auto', reviewed_by: null, reviewed_at: null, review_note: null,
+  };
+  const basis = {
+    engine: 'rule:mastery-weak-first(v1.11)', model: 'none', members: memberIds.length,
+    days: realDays, requestedDays: days, perDay, weakTop,
+    thresholds: { weakBelow: 80, levelBands: 'm<40→L2, m<60→L3, else L4' },
+    weakPoints: pools.map((p) => ({ id: p.id, name: p.name, mastery: p.mastery, targetDifficulty: p.target, candidates: p.queue.length })),
+    excludedDoneAll: everyoneDone.size, queueSize: queue.length,
+    note: '计划为草稿态，教练确认下发后才产生任务分配；选题可解释，不做无依据自动生成',
+  };
+  const out = db.tx(() => {
+    const planId = db.insert('trn_plan', plan, req.user);
+    db.update('trn_plan', planId, { basis_json: JSON.stringify(basis) }, req.user);
+    let taskCount = 0; let itemCount = 0;
+    for (let d = 0; d < realDays; d += 1) {
+      const picks = queue.slice(d * perDay, d * perDay + perDay);   // 已按薄弱点轮转，直接切天
+      if (!picks.length) break;
+      const dayDate = dayStr(d);
+      const topic = [...new Set(picks.map((x) => x.knowledge.name))].join(' + ');
+      const taskId = db.insert('trn_task', {
+        code: db.nextCode('trn_task', 'code', 'TT', 5), plan_id: planId, title: `第 ${d + 1} 天 · ${topic}`,
+        task_type: 'daily', start_at: dayDate, deadline: dayDate, required: 1, status: 'draft', weight: 1,
+      }, req.user);
+      picks.forEach((x, i) => db.insert('trn_task_item', {
+        task_id: taskId, problem_id: x.problem.id, knowledge_id: x.knowledge.id, required: 1, sort: i,
+      }, req.user));
+      taskCount += 1; itemCount += picks.length;
+    }
+    audit.log(req.user, 'CREATE', 'trainingPlans', planId, {
+      after: { code: plan.code, source: 'auto', days: realDays, perDay, weakTop, members: memberIds.length },
+      basis: basis.weakPoints, summary: `自动生成 ${taskCount} 天 / ${itemCount} 题（草稿）`,
+    }, req);
+    return { planId, taskCount, itemCount };
+  });
+  return ok(res, {
+    planId: out.planId, code: plan.code, status: plan.status, source: 'auto',
+    tasks: out.taskCount, items: out.itemCount, members: memberIds.length,
+    days: realDays, requestedDays: days, perDay, weakTop, excludedDoneAll: everyoneDone.size,
+    weakPoints: basis.weakPoints, needConfirm: true,
+    message: `草稿已生成：${out.taskCount} 个每日任务 / ${out.itemCount} 道题。确认后才会下发给 ${memberIds.length} 名会员。`,
+  });
+}));
+
+/** 教练确认自动生成计划：草稿 → 已发布，并按范围下发（唯一产生 assignment 的地方） */
+router.post('/training/plans/:id/confirm', auth.authMiddleware, auth.requirePerm('trn:assign'), wrap((req, res) => {
+  const p = one(db.get('SELECT * FROM trn_plan WHERE id=? AND is_deleted=0', [req.params.id]), '训练计划不存在');
+  const PLAN_LABEL = { draft: '草稿', running: '进行中', finished: '已结束' };
+  if (p.source !== 'auto') throw new ApiError('手动创建的计划不需要「确认下发」，请用编辑功能', 40476);
+  if (p.status !== 'draft') throw new ApiError(`该计划当前是「${PLAN_LABEL[p.status] || p.status}」，只有草稿状态可以确认下发`, 40477);
+  const memberIds = targetMemberIds(req.body);
+  if (!memberIds.length) throw new ApiError('按所选范围找不到可下发的会员', 40092);
+  const out = db.tx(() => {
+    const tasks = db.all('SELECT id, title, deadline FROM trn_task WHERE plan_id=? AND is_deleted=0', [p.id]);
+    let assigned = 0;
+    for (const t of tasks) {
+      db.update('trn_task', t.id, { status: 'assigned' }, req.user);
+      for (const mid of memberIds) {
+        if (db.get('SELECT id FROM trn_assignment WHERE task_id=? AND member_id=?', [t.id, mid])) continue;
+        db.insert('trn_assignment', { task_id: t.id, member_id: mid, status: 'pending' }, req.user);
+        assigned += 1;
+      }
+    }
+    db.update('trn_plan', p.id, {
+      // 状态口径与全站一致：进行中 = running（camp/mbti/rec/team/xcpc 五个模块都用 status='running' 取当前学期）
+      status: 'running', reviewed_by: req.user.memberId || null, reviewed_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
+      review_note: req.body.note || '教练确认自动生成方案并下发',
+    }, req.user);
+    const basis = (() => { try { return JSON.parse(p.basis_json || '{}'); } catch (e) { return {}; } })();
+    audit.log(req.user, 'UPDATE', 'trainingPlans', p.id, {
+      before: { status: p.status }, after: { status: 'active', tasks: tasks.length, assigned, reviewed_by: req.user.name },
+      summary: `确认自动生成计划并下发 ${tasks.length} 个任务 / ${assigned} 条分配`,
+    }, req);
+    return { tasks: tasks.length, assigned, basis };
+  });
+  const touched = notify.push({
+    memberIds, title: `训练计划已下发：${p.name}`,
+    content: `本计划依据能力画像自动生成，共 ${out.tasks} 天任务，请按时打卡。教练备注：${req.body.note || '无'}`,
+    msgType: 'task', bizRef: p.id, sender: req.user.name,
+  });
+  return ok(res, { planId: p.id, status: 'running', tasks: out.tasks, assigned: out.assigned, notified: touched.length });
 }));
 
 /* ---------------------------------------------------------------- 训练任务 */

@@ -355,18 +355,71 @@ const training = async (query) => {
   return h('div', {},
     listView({
       title: '训练计划（周期/专项/赛前）',
-      desc: '计划是任务的容器：可指定负责人、起止日期与目标题量，进度实时汇总。寒暑假集训营会自动派生对应计划。',
+      desc: '计划是任务的容器：可手动指定负责人、起止日期与目标题量，也可按能力画像薄弱点自动生成草稿。'
+        + '自动生成的计划只是草稿，教练确认后才下发给队员——选题可自动，计划不自动拍板。',
       fetch: (q) => api.get('/training/plans', q),
+      toolbar: [async () => {
+        if (!api.can('trn:create')) return null;
+        const tierOpts = await api.dictOptions('member_tier');
+        return h('button', {
+          class: 'btn', text: '按薄弱点自动生成草稿',
+          onclick: () => formModal({
+            title: '自动生成训练计划（纯规则，不接外部模型）',
+            fields: [
+              { name: 'days', label: '周期天数（1~30）', type: 'number', value: 5, required: true },
+              { name: 'perDay', label: '每日题量（1~10）', type: 'number', value: 2, required: true },
+              { name: 'weakTop', label: '取薄弱知识点数（1~10）', type: 'number', value: 3, required: true },
+              { name: 'tier', label: '限定梯队', type: 'select', options: tierOpts, placeholder: '不限（全体正式会员）' },
+              { name: 'name', label: '计划名（留空自动生成）' },
+              { name: 'remark', label: '备注', full: true }],
+          onSubmit: async (v) => {
+            const body = { days: Number(v.days), perDay: Number(v.perDay), weakTop: Number(v.weakTop) };
+            if (v.tier) body.tier = v.tier;
+            if (v.name) body.name = v.name;
+            if (v.remark) body.remark = v.remark;
+            const r = await api.post('/training/plans/generate', body);
+            modal({
+              title: `草稿已生成：${r.code}（未下发）`,
+              body: h('div', {},
+                h('div', { class: 'note', text: r.message || '' }),
+                h('div', { class: 'sub-h', text: '依据的薄弱知识点' }),
+                table([
+                  { label: '知识点', key: 'name' },
+                  { label: '平均掌握度', get: (w) => badge(String(w.mastery), w.mastery < 40 ? 'danger' : 'warn'), align: 'right' },
+                  { label: '目标难度', get: (w) => 'L' + w.targetDifficulty, align: 'right' },
+                  { label: '候选题数', key: 'candidates', align: 'right' },
+                ], (r.weakPoints || [])),
+                h('div', { class: 'muted', style: 'margin-top:8px', text: `共 ${r.tasks} 个每日任务 / ${r.items} 道题，状态草稿。在计划列表点「确认下发」才会通知队员。` })),
+            });
+          },
+        }),
+        });
+      }],
       columns: [
         { label: '编号', key: 'code' },
         { label: '计划', get: (r) => h('div', {}, h('b', { text: r.name }), h('div', { class: 'muted', text: `${r.start_date} ~ ${r.end_date} · ${r.goal || ''}` })) },
         { label: '类型', get: (r) => badge(api.dictLabel('plan_type', r.plan_type), 'info') },
+        { label: '来源', get: (r) => h('div', {}, badge(r.sourceLabel || '手动创建', r.source === 'auto' ? 'warn' : 'muted'), r.needConfirm ? h('div', { class: 'muted', text: '待确认' }) : null) },
         { label: '负责人', get: (r) => (r.owner ? r.owner.name : '-') },
         { label: '任务数', key: 'taskCount', align: 'right' },
         { label: '完成率', get: (r) => badge(r.doneRate + '%', r.doneRate >= 80 ? 'ok' : r.doneRate >= 50 ? 'warn' : 'danger') },
         { label: '状态', get: (r) => statusBadge(r.status, r.status === 'active' ? '进行中' : r.status) },
       ],
-      rowActions: [{ label: '查看任务', run: (row) => location.hash = '#/training?plan_id=' + row.id }],
+      rowActions: [
+        { label: '查看任务', run: (row) => location.hash = '#/training?plan_id=' + row.id },
+        {
+          label: '确认下发', perm: 'trn:assign', show: (row) => !!row.needConfirm,
+          run: (row, reload) => formModal({
+            title: `确认下发自动生成计划：${row.name}`,
+            fields: [{ name: 'note', label: '教练备注（会随通知发给队员）', type: 'textarea', full: true, required: true }],
+            onSubmit: async (v) => {
+              const r = await api.post(`/training/plans/${row.id}/confirm`, { note: v.note });
+              toast(`已下发：${r.tasks} 个任务 / ${r.assigned} 条分配`, 'ok');
+              reload();
+            },
+          }),
+        },
+      ],
       create: { perm: 'trn:create', title: '新建训练计划', fields: async () => [
         { name: 'name', label: '计划名称', required: true }, { name: 'code', label: '编号' },
         { name: 'plan_type', label: '类型', type: 'select', options: await api.dictOptions('plan_type') },

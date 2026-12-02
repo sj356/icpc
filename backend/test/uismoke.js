@@ -308,6 +308,16 @@ async function runRole(role) {
   check(`${role} 导出入口随权限显隐（rec:export）`, rHas('导出薄弱点') === api.can('rec:export'), `导出=${rHas('导出薄弱点')}`);
   check(`${role} 登记错题入口随权限显隐（rec:do）`, rHas('登记错题') === api.can('rec:do'), `登记错题=${rHas('登记错题')}`);
 
+  /* v1.11：训练计划页——自动生成草稿 / 确认下发 / 新建按钮显隐 */
+  const cviews = await import(`file:///${FJ}/views/content.js`);
+  const croot = await cviews.default.training({});
+  await new Promise((r) => setTimeout(r, 600));
+  const cBtns = buttonsOf(croot).map((x) => x.textContent);
+  const cHas = (kw) => cBtns.some((t) => String(t).includes(kw));
+  check(`${role} 自动生成计划入口随权限显隐（trn:create）`, cHas('按薄弱点自动生成草稿') === api.can('trn:create'), `自动=${cHas('按薄弱点自动生成草稿')} can=${api.can('trn:create')}`);
+  check(`${role} 新建计划按钮随权限显隐（trn:create）`, cHas('+ 新建') === api.can('trn:create'), `新建=${cHas('+ 新建')} can=${api.can('trn:create')}`);
+  check(`${role} 计划列表已渲染来源列`, /手动创建|自动生成/.test(croot.textContent), croot.textContent.slice(0, 60));
+
   check(`${role} 全程无未捕获异常`, errs.length === 0, errs[0]);
   process.off('unhandledRejection', onErr);
   globalThis.fetch = orig;

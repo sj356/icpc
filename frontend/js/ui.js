@@ -317,7 +317,7 @@ export function listView(cfg) {
     barLeft.appendChild(sel);
   });
   flat([cfg.toolbar]).forEach((mk) => { const n = typeof mk === 'function' ? mk(state, load) : mk; if (n instanceof Node) barRight.appendChild(n); else if (n && typeof n.then === 'function') n.then((x) => { if (x instanceof Node) barRight.appendChild(x); }).catch(() => {}); });
-  if (cfg.create) {
+  if (cfg.create && (cfg.create.perm === undefined || can(cfg.create.perm))) {
     barRight.appendChild(h('button', {
       class: 'btn primary', text: cfg.create.text || '+ 新建',
       onclick: async () => {

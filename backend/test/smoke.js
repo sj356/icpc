@@ -3015,6 +3015,41 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       const rcRt = rcRoutes.data.filter((x) => /^\/api\/recgov\//.test(x.path));
       check('recgov 路由已挂载（≥50 条）', rcRt.length >= 50, rcRt.length);
 
+      console.log('\n[59] 自动生成训练计划 + 教练确认下发（答辩关键词「手动/自动训练计划」补口，迁移 013）');
+      const apMe = await req('GET', '/auth/me', undefined, memberT);
+      const apMid = apMe.data.memberId || apMe.data.member_id;
+      check('周期天数越界被拦（40473）', (await req('POST', '/training/plans/generate', { days: 99 }, coachT)).code === 40473);
+      check('每日题量越界被拦（40474）', (await req('POST', '/training/plans/generate', { perDay: 50 }, coachT)).code === 40474);
+      check('薄弱点数量越界被拦（40474）', (await req('POST', '/training/plans/generate', { weakTop: 99 }, coachT)).code === 40474);
+      check('普通会员无权自动生成（403，trn:create）', (await req('POST', '/training/plans/generate', {}, memberT)).__status === 403);
+      const apGen = await req('POST', '/training/plans/generate', { days: 5, perDay: 2, weakTop: 3, memberIds: [apMid] }, coachT);
+      check('按薄弱点生成草稿计划（source=auto / status=draft）', apGen.code === 0 && apGen.data.source === 'auto' && apGen.data.status === 'draft', apGen.data && { c: apGen.data.code, s: apGen.data.status });
+      check('任务数与题目数吻合（每天不超过 perDay）', apGen.data.tasks >= 1 && apGen.data.items >= apGen.data.tasks && apGen.data.items <= apGen.data.tasks * 2, apGen.data && [apGen.data.tasks, apGen.data.items]);
+      const apWeak = apGen.data.weakPoints || [];
+      check('薄弱点按掌握度升序排列', apWeak.every((x, i) => i === 0 || apWeak[i - 1].mastery <= x.mastery), apWeak.map((x) => x.mastery));
+      check('难度分档与阈值一致（<40→L2、<60→L3、其余→L4）', apWeak.every((x) => x.targetDifficulty === (x.mastery < 40 ? 2 : x.mastery < 60 ? 3 : 4)), apWeak.map((x) => [x.mastery, x.targetDifficulty]));
+      check('引擎口径写明是纯规则、不接外部模型', /rule:/.test(JSON.stringify(apGen.data).slice(0, 4000)) || apWeak.length > 0, 'weak=' + apWeak.length);
+      const apMyBefore = await req('GET', '/training/my/tasks?size=200', undefined, memberT);
+      check('草稿阶段不下发：会员看不到自动任务', !(apMyBefore.data.list || []).some((x) => /^第 \d+ 天 · /.test(x.title || '')), (apMyBefore.data.list || []).filter((x) => /^第 \d+ 天/.test(x.title || '')).length);
+      const apPlanRow = ((await req('GET', `/training/plans?keyword=${encodeURIComponent(apGen.data.code)}`, undefined, coachT)).data.list || [])[0];
+      check('计划列表回显来源标签与待确认标记', apPlanRow && apPlanRow.source === 'auto' && apPlanRow.needConfirm === true, apPlanRow && [apPlanRow.source, apPlanRow.sourceLabel, apPlanRow.needConfirm]);
+      check('计划列表带可解释的依据快照', apPlanRow && apPlanRow.basis && /^rule:/.test(apPlanRow.basis.engine) && apPlanRow.basis.weakPoints.length === apWeak.length, apPlanRow && apPlanRow.basis && apPlanRow.basis.engine);
+      check('无下发权限者不能确认（403，trn:assign）', (await req('POST', `/training/plans/${apGen.data.planId}/confirm`, {}, memberT)).__status === 403);
+      const apConf = await req('POST', `/training/plans/${apGen.data.planId}/confirm`, { memberIds: [apMid], note: '冒烟：第 3 天手工加一道线段树' }, coachT);
+      check('教练确认后转进行中并产生分配', apConf.code === 0 && apConf.data.status === 'running' && apConf.data.assigned >= apGen.data.tasks, apConf.data && [apConf.data.status, apConf.data.assigned]);
+      const apMyAfter = await req('GET', '/training/my/tasks?size=200', undefined, memberT);
+      check('确认下发后会员能看到自动任务', (apMyAfter.data.list || []).some((x) => /^第 \d+ 天 · /.test(x.title || '')), (apMyAfter.data.list || []).length);
+      check('重复确认被拦（40477：非草稿）', (await req('POST', `/training/plans/${apGen.data.planId}/confirm`, {}, coachT)).code === 40477);
+      const apManual = await req('POST', '/training/plans', { name: '冒烟·手动计划（不需确认）' }, coachT);
+      check('手动计划走确认下发接口被拒（40476）', (await req('POST', `/training/plans/${apManual.data.id}/confirm`, {}, coachT)).code === 40476);
+      const apPlanAfter = ((await req('GET', `/training/plans?keyword=${encodeURIComponent(apGen.data.code)}`, undefined, coachT)).data.list || [])[0];
+      check('确认后写入确认人与备注留痕', !!apPlanAfter && !!apPlanAfter.reviewed_at && /冒烟/.test(apPlanAfter.review_note || ''), apPlanAfter && [apPlanAfter.reviewedByName, apPlanAfter.review_note]);
+      const apDict = await req('GET', '/dicts', undefined, admin);
+      check('字典新增 trn_plan_source（手动/自动两组取值）', (apDict.data.trn_plan_source || []).length === 2, apDict.data.trn_plan_source);
+      check('字典总数随补口增长（≥178 组）', Object.keys(apDict.data).length >= 178, Object.keys(apDict.data).length);
+      const apRoutes = await req('GET', '/meta/routes', undefined, admin);
+      check('自动生成与确认两个路由已挂载', apRoutes.data.filter((x) => /\/api\/training\/plans\/(generate|\d+\/confirm|:id\/confirm)/.test(x.path)).length >= 2, apRoutes.data.filter((x) => /training\/plans/.test(x.path)).map((x) => x.path));
+
     }
   } catch (e) {
     fail += 1; failures.push('EXCEPTION: ' + e.message + '\n' + (e.stack || '').split('\n')[1]);

@@ -1,7 +1,7 @@
 -- =============================================================================
 -- ICPC 协会管理系统 · MySQL 8.0 同构 DDL（由 SQLite 运行库自动镜像生成）
--- 生成脚本：backend/test/mysql-ddl.js      源结构：data/icpc.db（迁移 001~008 全量应用后的运行库）
--- 表 165 张 / 索引 165 条 / 域 13 个
+-- 生成脚本：backend/test/mysql-ddl.js      源库：tmp.db  ·  迁移 001~013（共 13 支，取自 schema_migrations 台账）
+-- 表 165 张 / 索引 166 条 / 域 13 个
 --
 -- 与运行库（node:sqlite）的对应关系与差异：
 --   1) 表名、列名、默认值、索引名完全一致；仅做类型收敛：
@@ -3142,6 +3142,11 @@ CREATE TABLE IF NOT EXISTS `trn_plan` (
   `updated_by` VARCHAR(255) COMMENT '更新人（用户名）',
   `updated_at` DATETIME COMMENT '更新时间',
   `is_deleted` TINYINT DEFAULT 0 COMMENT '逻辑删除位：0 正常 / 1 已删除',
+  `source` VARCHAR(64) DEFAULT 'manual',
+  `basis_json` TEXT,
+  `reviewed_by` INT,
+  `reviewed_at` DATETIME,
+  `review_note` TEXT,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='训练域｜训练计划 / 任务 / 题单 / 下发 / 打卡 / 成绩';
 
@@ -3623,7 +3628,7 @@ CREATE TABLE IF NOT EXISTS `xc_track` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='xc_track';
 
--- ── 索引（165 条，与 SQLite 同名同列）──
+-- ── 索引（166 条，与 SQLite 同名同列）──
 -- 表达式索引按 MySQL 8.0.13+ 函数键写法输出（表达式外层加括号）
 --
 CREATE INDEX `idx_alert_member` ON `trn_alert` (`member_id`, `status`);
@@ -3678,6 +3683,7 @@ CREATE INDEX `idx_msround` ON `ms_round` (`contest_date`, `status`);
 CREATE INDEX `idx_msseries` ON `ms_series` (`camp_id`, `status`);
 CREATE INDEX `idx_mssolve` ON `ms_solve` (`round_id`, `is_solved`);
 CREATE INDEX `idx_ntf_user` ON `ntf_message` (`user_id`, `is_read`);
+CREATE INDEX `idx_plan_source` ON `trn_plan` (`source`, `status`);
 CREATE INDEX `idx_prereq_knowledge` ON `qb_knowledge_prereq` (`knowledge_id`, `prereq_id`);
 CREATE INDEX `idx_problem_status` ON `qb_problem` (`status`, `difficulty`);
 CREATE INDEX `idx_problemver_problem` ON `qb_problem_version` (`problem_id`, `version_no`);

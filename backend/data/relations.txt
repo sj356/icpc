@@ -1,0 +1,147 @@
+# 表间关系对账单（自动生成，勿手改）
+# 生成：node test/schema-relations.js --write
+# 表 166 张｜*_id 列 328 个｜有 JOIN 证据的关系 128 条｜显式外键 0 条｜只有命名约定 196 条｜多态引用 4 条｜一列多目标 1 个｜悬空引用 0 处
+
+## 一、有 SQL 证据的关系（源表.源列 → 目标表）
+源表.列                              目标表                     证据
+------------------------------------------------------------------------------
+asm_reward_punish.member_id       mem_member              SQL 里 JOIN 过
+camp_blacklist.camp_id            camp_camp               SQL 里 JOIN 过
+camp_blacklist.member_id          mem_member              SQL 里 JOIN 过
+camp_course_feedback.member_id    mem_member              SQL 里 JOIN 过
+camp_course_feedback.schedule_id  camp_schedule           SQL 里 JOIN 过
+camp_course_feedback.teacher_member_idmem_member              SQL 里 JOIN 过
+camp_elimination.member_id        mem_member              SQL 里 JOIN 过
+camp_entry_test.member_id         mem_member              SQL 里 JOIN 过
+camp_fee_payment.member_id        mem_member              SQL 里 JOIN 过
+camp_leave.camp_id                camp_camp               SQL 里 JOIN 过
+camp_material_record.material_id  camp_material           SQL 里 JOIN 过
+camp_material_record.member_id    mem_member              SQL 里 JOIN 过
+camp_member_extra.member_id       mem_member              SQL 里 JOIN 过
+camp_mentor_log.member_id         mem_member              SQL 里 JOIN 过
+camp_mentor_log.staff_member_id   mem_member              SQL 里 JOIN 过
+camp_mentor_log.team_id           team_team               SQL 里 JOIN 过
+camp_mentor_slot.staff_member_id  mem_member              SQL 里 JOIN 过
+camp_notice.camp_id               camp_camp               SQL 里 JOIN 过
+camp_outing.member_id             mem_member              SQL 里 JOIN 过
+camp_roster_change.member_id      mem_member              SQL 里 JOIN 过
+camp_safety_report.member_id      mem_member              SQL 里 JOIN 过
+camp_schedule.teacher_member_id   mem_member              SQL 里 JOIN 过
+camp_signup.camp_id               camp_camp               SQL 里 JOIN 过
+camp_signup.member_id             mem_member              SQL 里 JOIN 过
+camp_stay_apply.member_id         mem_member              SQL 里 JOIN 过
+camp_summary.camp_id              camp_camp               SQL 里 JOIN 过
+camp_summary.member_id            mem_member              SQL 里 JOIN 过
+ct_cert.contest_id                ct_contest              SQL 里 JOIN 过
+ct_cert.member_id                 mem_member              SQL 里 JOIN 过
+ct_cert.team_id                   team_team               SQL 里 JOIN 过
+ct_doc.member_id                  mem_member              SQL 里 JOIN 过
+ct_fee_record.contest_id          ct_contest              SQL 里 JOIN 过
+ct_fee_record.member_id           mem_member              SQL 里 JOIN 过
+ct_issue.member_id                mem_member              SQL 里 JOIN 过
+ct_issue.team_id                  team_team               SQL 里 JOIN 过
+ct_notice.contest_id              ct_contest              SQL 里 JOIN 过
+ct_objection.member_id            mem_member              SQL 里 JOIN 过
+ct_objection.team_id              team_team               SQL 里 JOIN 过
+ct_proposer.member_id             mem_member              SQL 里 JOIN 过
+ct_reg_history.registration_id    ct_registration         SQL 里 JOIN 过
+ct_registration.contest_id        ct_contest              SQL 里 JOIN 过
+ct_registration.member_id         mem_member              SQL 里 JOIN 过
+ct_registration.team_id           team_team               SQL 里 JOIN 过
+ct_result.contest_id              ct_contest              SQL 里 JOIN 过
+ct_result.member_id               mem_member              SQL 里 JOIN 过
+ct_result.team_id                 team_team               SQL 里 JOIN 过
+ct_role.contest_id                ct_contest              SQL 里 JOIN 过
+ct_role.member_id                 mem_member              SQL 里 JOIN 过
+ct_similarity.member_a_id         mem_member              SQL 里 JOIN 过
+ct_similarity.member_b_id         mem_member              SQL 里 JOIN 过
+ct_similarity.team_a_id           team_team               SQL 里 JOIN 过
+ct_similarity.team_b_id           team_team               SQL 里 JOIN 过
+ct_team_score.team_id             team_team               SQL 里 JOIN 过
+ct_trip.contest_id                ct_contest              SQL 里 JOIN 过
+ct_trip.leader_member_id          mem_member              SQL 里 JOIN 过
+mb_consent.member_id              mem_member              SQL 里 JOIN 过
+mb_profile.member_id              mem_member              SQL 里 JOIN 过
+mb_result.member_id               mem_member              SQL 里 JOIN 过
+mb_test.member_id                 mem_member              SQL 里 JOIN 过
+mb_test.model_id                  mb_model                SQL 里 JOIN 过
+mem_cert.member_id                mem_member              SQL 里 JOIN 过
+mem_member.dept_id                org_dept                SQL 里 JOIN 过
+ms_account.member_id              mem_member              SQL 里 JOIN 过
+ms_makeup.member_id               mem_member              SQL 里 JOIN 过
+ms_makeup.round_id                ms_round                SQL 里 JOIN 过
+ms_registration.member_id         mem_member              SQL 里 JOIN 过
+ms_registration.round_id          ms_round                SQL 里 JOIN 过
+ms_result.member_id               mem_member              SQL 里 JOIN 过
+ms_result.round_id                ms_round                SQL 里 JOIN 过
+ms_result.team_id                 team_team               SQL 里 JOIN 过
+ms_review.member_id               mem_member              SQL 里 JOIN 过
+ms_review.round_id                ms_round                SQL 里 JOIN 过
+ms_review.team_id                 team_team               SQL 里 JOIN 过
+ms_round.camp_id                  camp_camp               SQL 里 JOIN 过
+ms_round.series_id                ms_series               SQL 里 JOIN 过
+ms_series.camp_id                 camp_camp               SQL 里 JOIN 过
+ms_series.leader_member_id        mem_member              SQL 里 JOIN 过
+ms_solve.member_id                mem_member              SQL 里 JOIN 过
+ntf_message.member_id             mem_member              SQL 里 JOIN 过
+org_appointment.dept_id           org_dept                SQL 里 JOIN 过
+org_appointment.member_id         mem_member              SQL 里 JOIN 过
+qb_favorite.problem_id            qb_problem              SQL 里 JOIN 过
+qb_feedback.problem_id            qb_problem              SQL 里 JOIN 过
+qb_knowledge_prereq.knowledge_id  qb_knowledge            SQL 里 JOIN 过
+qb_knowledge_prereq.prereq_id     qb_knowledge            SQL 里 JOIN 过
+qb_mock_paper.task_id             trn_task                SQL 里 JOIN 过
+qb_mock_paper_item.problem_id     qb_problem              SQL 里 JOIN 过
+qb_problem_knowledge.knowledge_id qb_knowledge            SQL 里 JOIN 过
+qb_problem_knowledge.problem_id   qb_problem              SQL 里 JOIN 过
+qb_wrong_book.knowledge_id        qb_knowledge            SQL 里 JOIN 过
+qb_wrong_book.problem_id          qb_problem              SQL 里 JOIN 过
+rec_batch.member_id               mem_member              SQL 里 JOIN 过
+rec_exam_member.exam_id           rec_exam                SQL 里 JOIN 过
+rec_exam_member.member_id         mem_member              SQL 里 JOIN 过
+rec_item.batch_id                 rec_batch               SQL 里 JOIN 过
+rec_item.knowledge_id             qb_knowledge            SQL 里 JOIN 过
+rec_item.member_id                mem_member              SQL 里 JOIN 过
+rec_item.problem_id               qb_problem              SQL 里 JOIN 过
+rec_path.member_id                mem_member              SQL 里 JOIN 过
+rec_review.member_id              mem_member              SQL 里 JOIN 过
+rec_weak.member_id                mem_member              SQL 里 JOIN 过
+rec_wrong.knowledge_id            qb_knowledge            SQL 里 JOIN 过
+rec_wrong.member_id               mem_member              SQL 里 JOIN 过
+rec_wrong.problem_id              qb_problem              SQL 里 JOIN 过
+sys_user.member_id                mem_member              SQL 里 JOIN 过
+team_archive.team_id              team_team               SQL 里 JOIN 过
+team_change.team_id               team_team               SQL 里 JOIN 过
+team_member.member_id             mem_member              SQL 里 JOIN 过
+team_member.team_id               team_team               SQL 里 JOIN 过
+team_rank.batch_id                team_rank_batch         SQL 里 JOIN 过
+team_rank.team_id                 team_team               SQL 里 JOIN 过
+trn_alert.member_id               mem_member              SQL 里 JOIN 过
+trn_alert.rule_id                 trn_alert_rule          SQL 里 JOIN 过
+trn_assignment.member_id          mem_member              SQL 里 JOIN 过
+trn_assignment.task_id            trn_task                SQL 里 JOIN 过
+trn_checkin.member_id             mem_member              SQL 里 JOIN 过
+trn_point.member_id               mem_member              SQL 里 JOIN 过
+trn_resource.knowledge_id         qb_knowledge            SQL 里 JOIN 过
+trn_resource.schedule_id          camp_schedule           SQL 里 JOIN 过
+trn_review.member_id              mem_member              SQL 里 JOIN 过
+trn_score.member_id               mem_member              SQL 里 JOIN 过
+trn_task.stage_id                 trn_stage               SQL 里 JOIN 过
+trn_task_item.problem_id          qb_problem              SQL 里 JOIN 过
+trn_task_item.task_id             trn_task                SQL 里 JOIN 过
+xc_net_score.net_id               xc_net                  SQL 里 JOIN 过
+xc_net_score.net_team_id          xc_net_team             SQL 里 JOIN 过
+xc_net_team.net_id                xc_net                  SQL 里 JOIN 过
+xc_site_alloc.site_id             xc_net_team, xc_site    SQL 里 JOIN 过
+
+## 二、同一列指向多张表（一列多目标，最容易出问题）
+  xc_site_alloc.site_id → xc_net_team / xc_site
+
+## 三、多态引用（biz_id/target_id 这类，按设计不指向固定父表）
+  mem_appeal.target_id
+  sys_attachment.biz_id
+  sys_remind_log.biz_id
+  team_qual.target_id
+
+## 五、实测悬空引用汇总（有证据的关系）
+  无：所有有证据的关系都指得到父行

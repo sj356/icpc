@@ -653,6 +653,8 @@ GET	/api/training/personal/my
 GET	/api/training/plans
 POST	/api/training/plans
 PATCH	/api/training/plans/:id
+POST	/api/training/plans/:id/confirm
+POST	/api/training/plans/generate
 GET	/api/training/points
 POST	/api/training/points/calc
 GET	/api/training/points/export

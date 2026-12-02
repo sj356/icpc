@@ -174,6 +174,11 @@ const DICTS = {
     { code: 'holiday', label: '假期计划' },
     { code: 'camp', label: '集训计划' },
   ],
+  // v1.11 补：训练计划的「手动 / 自动」来源（答辩关键词「手动自动训练计划」的自动侧）
+  trn_plan_source: [
+    { code: 'manual', label: '手动创建' },
+    { code: 'auto', label: '自动生成' },
+  ],
   task_type: [
     { code: 'daily', label: '每日题单' },
     { code: 'weekly', label: '周赛' },

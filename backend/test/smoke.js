@@ -1884,7 +1884,7 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       check('状态可逐级推进 unopened→running', (await req('POST', `/ms/rounds/${nr1.data.id}/status`, { status: 'running' }, coachT)).code === 0);
       check('running→finished 正常推进', (await req('POST', `/ms/rounds/${nr1.data.id}/status`, { status: 'finished' }, coachT)).code === 0);
       check('无成绩不能标已导入（40236）', (await req('POST', `/ms/rounds/${nr1.data.id}/status`, { status: 'imported' }, coachT)).code === 40236);
-      check('未归档场次可直接结束（finished→archived 允许）', (await req('POST', `/ms/rounds/${nr1.data.id}/status`, { status: 'archived' }, coachT)).code === 0);
+      check('未导入成绩不能直接归档（finished→archived 必须先经 imported，40236）', (await req('POST', `/ms/rounds/${nr1.data.id}/status`, { status: 'archived' }, coachT)).code === 40236);
       check('删除有成绩的场次需 force（40234）', (await req('DELETE', `/ms/rounds/${rImp.id}`, undefined, coachT)).code === 40234);
       const rReg = await req('POST', `/ms/series/${ns2.data.id}/rounds`, { contest_date: dayPlus(40), start_time: '14:00', duration_min: 300, problem_count: 11, reg_deadline: dayPlus(39) }, coachT);
 
@@ -1922,7 +1922,9 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       check('正常报名落库并写 confirmed_at', reg0.code === 0 && reg0.data.created.length === 2, reg0.data);
       const regDup = await req('POST', `/ms/rounds/${rReg.data.id}/registrations`, { member_ids: [3] }, coachT);
       check('重复报名进 skipped 不报唯一索引错', regDup.code === 0 && regDup.data.skipped.length >= 1, regDup.data);
-      const regNoMem = await req('POST', `/ms/rounds/${rReg.data.id}/registrations`, {}, coachT);
+      /* 用 admin 探测「未指定会员」：coach 自身绑定了 member_id，缺省会落到自己名下（会员自助报名的正常路径），
+         admin 没有会员身份，才能真正走到 40256 这条兜底分支 */
+      const regNoMem = await req('POST', `/ms/rounds/${rReg.data.id}/registrations`, {}, admin);
       check('未指定会员被拦（40256）', regNoMem.code === 40256, regNoMem.msg);
       const syncOne = await req('POST', `/ms/registrations/${reg0.data.created[0]}/sync-handle`, {}, coachT);
       check('一键对齐报名 handle 与绑定账号', syncOne.code === 0 && !!syncOne.data.handle, syncOne.data);
@@ -1930,9 +1932,11 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       void unboundReg;
       const patchReg = await req('PATCH', `/ms/registrations/${reg0.data.created[1]}`, { status: 'confirmed' }, coachT);
       check('报名状态可人工确认', patchReg.code === 0, patchReg.msg);
-      const rel = await req('POST', `/ms/rounds/${rImp.id}/registrations/auto-release`, { deadline: dayPlus(-200) }, coachT);
+      /* 逾期释放打在「有 pending 未确认报名」的场次：种子第 3 场（rFin）有一批 pending 报名，
+         rImp（imported 场）报名全是 confirmed，打在它身上 released 必然为 0 */
+      const rel = await req('POST', `/ms/rounds/${rFin.id}/registrations/auto-release`, {}, coachT);
       check('逾期释放并自动从候补池递补（24 楼）', rel.code === 0 && rel.data.released.length >= 1 && rel.data.promoted.length >= 1, { released: rel.data.released.length, promoted: rel.data.promoted.length, pool: rel.data.backupPool });
-      const rel2 = await req('POST', `/ms/rounds/${rImp.id}/registrations/auto-release`, { deadline: dayPlus(-200) }, coachT);
+      const rel2 = await req('POST', `/ms/rounds/${rFin.id}/registrations/auto-release`, {}, coachT);
       check('释放再跑一次不重复递补（幂等）', rel2.code === 0 && rel2.data.promoted.length === 0, rel2.data);
       const cancelReg = await req('DELETE', `/ms/registrations/${reg0.data.created[0]}`, { reason: '冒烟撤销' }, coachT);
       check('取消报名留原因并回落名额', cancelReg.code === 0 && cancelReg.data.status === 'cancelled', cancelReg.data);
@@ -1987,6 +1991,13 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       check('可人工补录逐题明细', addSolve.code === 0 && addSolve.data.created === 2, addSolve.data);
 
       /* ⑥ 补题闭环（18 楼：这是实际集训中最费人工的环节） */
+      /* 榜单 CSV 只有题号列、没有题目标题，重导后本场的逐题明细会缺标题；
+         现实流程是教练导入完在「逐题明细」里补一手标题，这里照做，否则补题项无从关联题库题目 */
+      const qbTitles = ['H：平衡树与分块·凸包面积', 'I：单调栈与单调队列·跳板过河', 'J：高精度与进制·序列操作', 'K：树状数组·模意义幂和'];
+      const finSolves = await req('GET', `/ms/rounds/${rFin.id}/solves`, undefined, coachT);
+      const noTitle = (finSolves.data.rows || []).filter((x) => !Number(x.is_solved) && !x.prob_title);
+      const fillTitle = await req('POST', `/ms/rounds/${rFin.id}/solves`, { rows: noTitle.map((x, i) => ({ member_id: x.member_id, prob_code: x.prob_code, status: x.status || 'wa', attempts: x.attempts, prob_title: qbTitles[i % qbTitles.length] })) }, coachT);
+      check('未过题可补录题目标题（关联题库题目）', fillTitle.code === 0 && fillTitle.data.updated === noTitle.length, { noTitle: noTitle.length, filled: fillTitle.data && fillTitle.data.updated });
       const gen1 = await req('POST', `/ms/rounds/${rFin.id}/makeups/generate`, { deadline: dayPlus(1) }, coachT);
       check('由未通过题自动生成补题清单', gen1.code === 0 && gen1.data.created.length >= 1 && gen1.data.unsolvedTotal === gen1.data.created.length + gen1.data.skipped.length, gen1.data && [gen1.data.unsolvedTotal, gen1.data.created.length, gen1.data.skipped.length]);
       const gen2 = await req('POST', `/ms/rounds/${rFin.id}/makeups/generate`, { deadline: dayPlus(1) }, coachT);
@@ -2035,13 +2046,16 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       check('清单标注剩余天数与逾期标记', myMk.data.list.length === 0 || myMk.data.list.every((x) => x.daysLeft !== undefined || !x.deadline), myMk.data.list.slice(0, 1));
 
       /* ⑦ 赛后复盘 */
+      /* 基线：先为该场写一条 round 级复盘（本场此前没有复盘），再提交同场同级才能验证唯一约束 */
+      const rvBase = await req('POST', '/ms/reviews', { round_id: rImp.id, level: 'round', content: '冒烟：基线复盘，用于验证同场次同层级不能重复入库。' }, coachT);
       const rv0 = await req('POST', '/ms/reviews', { round_id: rImp.id, level: 'round', content: '冒烟：本场卡题集中在构造类。' }, coachT);
-      check('复盘唯一约束下重复提交被拦（40243）', rv0.code === 40243, rv0.msg);
+      check('复盘唯一约束下重复提交被拦（40243）', (rvBase.code === 0 || rvBase.code === 40243) && rv0.code === 40243, [rvBase.code, rvBase.msg, rv0.code, rv0.msg]);
       const rv1 = await req('POST', '/ms/reviews', { round_id: rImp.id, level: 'round', content: '冒烟：覆盖写同一条复盘内容。', overwrite: 1 }, coachT);
       check('overwrite=1 走更新而非新增', rv1.code === 0 && rv1.data.updated === true, rv1.data);
       const rv2 = await req('POST', '/ms/reviews', { level: 'personal', content: '冒烟：个人复盘内容，记录自己的薄弱点。' }, memberT);
-      check('会员可写自己的个人复盘', rv2.code === 0 && rv2.data.level === 'personal', rv2.data);
+      check('会员可写自己的个人复盘（不传 member_id 落到本人名下）', rv2.code === 0 && rv2.data.level === 'personal' && Number(rv2.data.member_id) === Number(myId), [rv2.code, rv2.msg, rv2.data]);
       check('个人复盘缺会员被拦（40253）', (await req('POST', '/ms/reviews', { level: 'personal', member_id: 0, content: '冒烟：越权写别人的复盘内容试试。' }, memberT)).code === 40253);
+      check('无 ms:manage 不得代他人写个人复盘（403）', (await req('POST', '/ms/reviews', { level: 'personal', member_id: Number(myId) === 3 ? 4 : 3, content: '冒烟：试图替别的会员写个人复盘。' }, memberT)).code === 403);
       const rv3 = await req('PATCH', `/ms/reviews/${rv2.data.id}`, { content: '冒烟：已更新的个人复盘内容，补充下一步计划。' }, memberT);
       check('会员可改自己的复盘', rv3.code === 0, rv3.msg);
       const rv4 = await req('PATCH', `/ms/reviews/${rv1.data.id}`, { content: '冒烟：会员尝试改教练写的复盘内容。' }, memberT);
@@ -2049,6 +2063,26 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       check('复盘列表按级别筛选', (await req('GET', '/ms/reviews?level=personal', undefined, coachT)).data.list.every((x) => x.level === 'personal'));
       const rvDel = await req('DELETE', `/ms/reviews/${rv2.data.id}`, undefined, memberT);
       check('本人可删除自己的复盘', rvDel.code === 0, rvDel.msg);
+
+      /* ⑧+ 报名截止与补题催办扫描（008 头第 3 条，幂等复用 sys_remind_log） */
+      const rmRnd = await req('POST', `/ms/series/${ns2.data.id}/rounds`, { contest_date: dayPlus(70), round_no: 9, name: '冒烟：催办场次' }, coachT);
+      const rmId = rmRnd.data.id;
+      check('非法催办场景码被拒', (await req('POST', `/ms/rounds/${rmId}/reminders/scan`, { scenes: ['ms_nope'] }, coachT)).code !== 0);
+      check('催办节点非法被拒（40255）', (await req('POST', `/ms/rounds/${rmId}/reminders/scan`, { nodes: [-2] }, coachT)).code === 40255);
+      check('场景校验早于窗口早退（nodes 非法仍报 40255）', (await req('POST', `/ms/rounds/${rmId}/reminders/scan`, { scenes: ['ms_reg'], nodes: [0, -1] }, coachT)).code === 40255);
+      await req('PATCH', `/ms/rounds/${rmId}`, { reg_deadline: null }, coachT);
+      check('未设报名截止无法按截止日催办（40254）', (await req('POST', `/ms/rounds/${rmId}/reminders/scan`, { scenes: ['ms_reg'] }, coachT)).code === 40254);
+      await req('PATCH', `/ms/rounds/${rmId}`, { reg_deadline: dayPlus(30) }, coachT);
+      const rmWin = await req('POST', `/ms/rounds/${rmId}/reminders/scan`, {}, coachT);
+      check('未进催办窗口给出原因而非静默成功', rmWin.code === 0 && rmWin.data.sent === 0 && /未进入催办窗口/.test(rmWin.data.reason || ''), rmWin.data);
+      await req('PATCH', `/ms/rounds/${rmId}`, { reg_deadline: dayPlus(3) }, coachT);
+      const rmA = await req('POST', `/ms/rounds/${rmId}/reminders/scan`, { ignore_window: 1 }, coachT);
+      check('催办扫描双场景可查', rmA.code === 0 && !!rmA.data.items.ms_reg && !!rmA.data.items.ms_makeup, rmA.msg);
+      check('报名催办有真实对象（名单内未报名者）', rmA.data.items.ms_reg.targets >= 1 && !!rmA.data.items.ms_reg.node, rmA.data.items.ms_reg);
+      check('催办回传 pushed 与 sent 同值', rmA.data.pushed === rmA.data.sent, rmA.data);
+      const rmB = await req('POST', `/ms/rounds/${rmId}/reminders/scan`, { ignore_window: 1 }, coachT);
+      check('催办幂等：二次扫描只计重复不重发', rmB.data.sent === 0 && rmB.data.items.ms_reg.duplicated === rmB.data.items.ms_reg.targets, rmB.data.items.ms_reg);
+      check('会员无权触发催办扫描（403）', (await req('POST', `/ms/rounds/${rmId}/reminders/scan`, {}, memberT)).code === 403);
 
       /* ⑧ 治理台与看板 */
       const sm = await req('GET', '/ms/summary?campId=1', undefined, coachT);
@@ -2105,7 +2139,10 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       check('名单导出 CSV 带表头', exp.__status === 200 && /姓名/.test(exp.raw || ''), (exp.raw || '').slice(0, 40));
       check('导出默认学号脱敏（35 楼安全口径）', /\*\*\*\*\*\*/.test(exp.raw || ''), (exp.raw || '').split('\r\n')[1]);
       const expP = await req('GET', '/camps/1/roster/export?plain=1', undefined, coachT);
-      check('明文导出需二次授权参数', expP.code === 0 && /\*\*\*\*\*\*/.test(expP.raw || '') === false, (expP.raw || '').split('\r\n')[1]);
+      /* 导出走 csv()，返回体不是 {code,...} JSON，断言要看 __status；coach 有 camp:roster，明文应放行且不脱敏 */
+      check('教练凭名单管理权限可明文导出（不脱敏）', expP.__status === 200 && /\*\*\*\*\*\*/.test(expP.raw || '') === false, (expP.raw || '').split('\r\n')[1]);
+      const expPMem = await req('GET', '/camps/1/roster/export?plain=1', undefined, memberT);
+      check('普通会员明文导出被拦（403，只给脱敏口径）', expPMem.code === 403 || expPMem.__status === 403, { code: expPMem.code, status: expPMem.__status, msg: expPMem.msg });
 
       /* ② 锁定后变更双签（35 楼：双方队长 + 竞赛部） */
       const ch0 = await req('POST', '/camps/1/roster-changes', { member_id: 4, change_type: 'replace', reason: '冒烟：与候补互换训练组' }, coachT);
@@ -2133,7 +2170,9 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       const ab = await req('GET', '/camps/1/absence-alert', undefined, coachT);
       check('缺勤预警按营期阈值判定', ab.code === 0 && ab.data.threshold === 3 && ab.data.list.length >= 1, { th: ab.data.threshold, n: ab.data.list.length });
       check('预警区分提醒与达淘汰线两档', ab.data.list.some((x) => x.level === 'watch') || ab.data.list.some((x) => x.level === 'eliminate'), ab.data.list.slice(0, 2).map((x) => x.level));
-      check('周日休息并入应到口径（005 楼共识：周一至周六训练）', ab.data.list.every((x) => Number(x.expect) <= 6 * 3), ab.data.list.slice(0, 2).map((x) => x.expect));
+      check('周日休息不计入应到分母（005 楼：周一至周六训练）', Number(ab.data.spanDays) > 0 && Number(ab.data.weekdayDays) < Number(ab.data.spanDays)
+        && ab.data.list.every((x) => Number(x.expect) <= Number(ab.data.weekdayDays) * Number(ab.data.slotCount)),
+      { span: ab.data.spanDays, sunday: ab.data.sundayDays, slots: ab.data.slotCount, expect: ab.data.list.slice(0, 2).map((x) => x.expect) });
       const elNoTalk = await req('POST', '/camps/1/eliminations', { member_id: 5, action: 'remove', reason: '冒烟：无故缺席达阈值' }, coachT);
       check('除名缺谈话记录被拦（40270）', elNoTalk.code === 40270, elNoTalk.msg);
       const el1 = await req('POST', '/camps/1/eliminations', { member_id: 5, action: 'remove', reason: '冒烟：无故缺席达阈值', talk_note: '已当面谈话并通知家长，本人确认' }, coachT);
@@ -2145,7 +2184,8 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       const elRb = await req('POST', `/camp-eliminations/${el1.data.id}/rollback`, { note: '冒烟：回退除名' }, coachT);
       check('除名可回退并恢复资格', elRb.code === 0 && elRb.data.restored === true, elRb.data);
       check('回退不能重复执行（40270）', (await req('POST', `/camp-eliminations/${el1.data.id}/rollback`, { note: '再回退' }, coachT)).code === 40270);
-      const bp0 = await req('POST', '/camps/1/eliminations', { member_id: 5, action: 'backup_promote', reason: '冒烟：候补补录', replaced_by: 3 }, coachT);
+      /* 3 号梯队实测为候补（backup），拿它当「非候补」反例是错的；改用 13 号（second 队） */
+      const bp0 = await req('POST', '/camps/1/eliminations', { member_id: 5, action: 'backup_promote', reason: '冒烟：候补补录', replaced_by: 13 }, coachT);
       check('补录非候补梯队被拦（40271）', bp0.code === 40271, bp0.msg);
       const bp1 = await req('POST', '/camps/1/eliminations', { member_id: 5, action: 'backup_promote', reason: '冒烟：候补补录测试', replaced_by: 20 }, coachT);
       check('候补池成员可补录进名单', bp1.code === 0 && Number(bp1.data.replaced) === 20, bp1.data);
@@ -2163,15 +2203,18 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       check('金额非法被拦（40273）', fpBad.code === 40273, fpBad.msg);
       const fpUp = await req('PATCH', `/camp-fee-plans/${fp0.data.id}`, { amount: 40 }, coachT);
       check('调整标准同步未缴项应收', fpUp.code === 0 && !!fpUp.data.changed.length, fpUp.data);
-      const pay1 = await req('POST', '/camps/1/fee-payments', { rows: [{ member_id: 2, item: '冒烟资料费', paid_amount: 20, method: 'wechat', paid_at: dayPlus(-1) }, { member_id: 3, item: '冒烟资料费', paid_amount: 40, status: 'paid', method: 'transfer', voucher_no: 'SMOKE001' }] }, coachT);
-      check('实收登记自动判定部分缴/已缴', pay1.code === 0 && pay1.data.created.length === 2, pay1.data && [pay1.data.created.length, pay1.data.errors.length]);
-      const payWaive = await req('PATCH', `/camp-fee-payments/${pay1.data.created[0]}`, { status: 'waived' }, coachT);
+      /* 收费标准一建就把全员应收登记成 unpaid 行，所以这里两笔都是「更新已有行」，不是新增；
+         实收 20 < 应收 40 属正常部分缴，按 40274 口径需附 note 说明差额 */
+      const pay1 = await req('POST', '/camps/1/fee-payments', { rows: [{ member_id: 2, item: '冒烟资料费', paid_amount: 20, method: 'wechat', paid_at: dayPlus(-1), note: '冒烟：先缴 20，余款开营前补齐' }, { member_id: 3, item: '冒烟资料费', paid_amount: 40, status: 'paid', method: 'transfer', voucher_no: 'SMOKE001' }] }, coachT);
+      const payIds = pay1.code === 0 ? [...pay1.data.created, ...(pay1.data.updated || [])] : [];
+      check('实收登记自动判定部分缴/已缴', pay1.code === 0 && payIds.length === 2 && pay1.data.errors.length === 0, pay1.data && [payIds.length, pay1.data.errors]);
+      const payWaive = await req('PATCH', `/camp-fee-payments/${payIds[0]}`, { status: 'waived' }, coachT);
       check('减免必须写明原因（40274）', payWaive.code === 40274, payWaive.msg);
-      const payPart = await req('PATCH', `/camp-fee-payments/${pay1.data.created[0]}`, { paid_amount: 35, note: '冒烟：补差 15 元' }, coachT);
+      const payPart = await req('PATCH', `/camp-fee-payments/${payIds[0]}`, { paid_amount: 35, note: '冒烟：补差 15 元' }, coachT);
       check('部分缴可续登并留经办人', payPart.code === 0, payPart.msg);
       const fa = await req('GET', '/camps/1/fee-audit', undefined, coachT);
       check('应收/实收/欠费与票据率一次算清', fa.code === 0 && fa.data.expect >= 1000 && fa.data.paidCount >= 12 && typeof fa.data.voucherRate === 'number', [fa.data.expect, fa.data.paid, fa.data.owe]);
-      check('欠费清单逐人可追（含缺缴金额）', fa.data.list.length >= 1 && fa.data.list.every((x) => Number(x.owe) > 0), fa.data.list.slice(0, 2));
+      check('欠费清单逐人可追（含缺缴金额）', fa.code === 0 && fa.data.owing.length >= 1 && fa.data.owing.every((x) => Number(x.owe) > 0.01), fa.data.owing.slice(0, 2));
       const fr = await req('POST', '/camps/1/fee-reminders/scan', {}, coachT);
       check('欠费催办生成站内信并计数', fr.code === 0 && Number(fr.data.pushed) >= 1, fr.data);
       const fr2 = await req('POST', '/camps/1/fee-reminders/scan', {}, coachT);
@@ -2203,7 +2246,12 @@ check('招新报名姓名同为化名', apAlias.data.list.length > 0 && apAlias.
       check('批准后住宿类型联动为留校', extra.data.list.some((x) => Number(x.id) === 4 ? x.live_type === 'stay' : true), (extra.data.list.find((x) => Number(x.id) === 4) || {}).live_type);
       const safety = await req('GET', '/camps/2/safety', undefined, coachT);
       check('留校批准镜像进安全报备台账（41 楼闭环）', safety.code === 0 && safety.data.list.some((x) => Number(x.member_id) === 4), { count: safety.data.count });
-      check('驳回留校必须写原因（40277）', (await req('POST', `/camp-stay-applies/${stNoCon.data.id || st1.data.id}/approve`, { op: 'reject' }, coachT)).code === 40277);
+      /* 驳回用例另建一条待审申请：st1 已批准，拿它试会先撞上「已批准」分支；stNoCon 直接被 40275 拦了没有 id */
+      const stPend = await req('POST', '/camps/2/stay-applies', { member_id: 4, start_date: '2027-01-25', end_date: '2027-02-05', guardian_name: '张爸', guardian_phone: '13800001234', counselor_name: '陈导', counselor_phone: '13900002345', consent_ref: 'sys_attachment: 冒烟-同意书二.pdf', safety_confirm: 1 }, coachT);
+      const stRej = await req('POST', `/camp-stay-applies/${stPend.data.id}/approve`, { op: 'reject' }, coachT);
+      check('驳回留校必须写原因（40277）', stPend.code === 0 && stRej.code === 40277, [stPend.code, stRej.code, stRej.msg]);
+      const stRej2 = await req('POST', `/camp-stay-applies/${stPend.data.id}/approve`, { op: 'reject', reason: '冒烟：寒假营期与赛事冲突' }, coachT);
+      check('写明原因后可驳回', stRej2.code === 0 && stRej2.data.status === 'rejected', stRej2.data);
 
       /* ⑥ 外出/离营登记（35 楼安全确认 + 3 楼超时应急） */
       const otNo = await req('POST', '/camps/1/outings', { member_id: 2, destination: '', contact: '13800001111', reason: '冒烟外出', safety_confirm: 1, out_at: '2026-07-26 09:00', expect_back_at: '2026-07-26 18:00' }, coachT);

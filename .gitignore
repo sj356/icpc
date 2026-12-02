@@ -42,7 +42,7 @@ Thumbs.db
 
 # ---------------------------------------------------------------------------
 # 明确保留（不加忽略）：
-#   backend/data/routes.txt        450 条接口清单，README 第 7 节以此对账
+#   backend/data/routes.txt        555 条接口清单（node test/dump-routes.js 重生成），README 第 7 节以此对账
 #   backend/sql/schema-mysql.sql   MySQL 同构 DDL
 #   backend/test/**                冒烟与工具脚本
 # ---------------------------------------------------------------------------

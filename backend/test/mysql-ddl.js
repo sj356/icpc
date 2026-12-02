@@ -24,6 +24,7 @@ const DOMAIN = {
   pf_: ['画像域', '能力画像 / 个性化推题 / 协作风格量表'],
   ntf_: ['通知域', '站内消息 / 接收与已读 / 送达回执'],
   rpt_: ['报表域', '报表模板 / 订阅'],
+  ms_: ['联赛域', '暑假集训联赛系列 / 场次 / 报名 / 成绩批次 / 逐题明细 / 补题 / 复盘'],
 };
 
 /** 长文本白名单：这些保留 TEXT，其余字符串按语义收敛到 VARCHAR */
@@ -85,7 +86,7 @@ function splitTop(inner) {
 
 function convertTable(sql) {
   const table = sql.match(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?(\w+)`?/i)[1];
-  const inner = sql.slice(sql.indexOf('(') + 1, sql.lastIndexOf(')'));
+  const inner = stripSqlComments(sql.slice(sql.indexOf('(') + 1, sql.lastIndexOf(')')));
   const lines = [];
   let pk = null;
 
@@ -135,7 +136,7 @@ const countOf = (dk) => tables.filter((t) => (dk ? t.name.startsWith(dk) : !Obje
 const L = [];
 L.push('-- =============================================================================');
 L.push('-- ICPC 协会管理系统 · MySQL 8.0 同构 DDL（由 SQLite 运行库自动镜像生成）');
-L.push('-- 生成脚本：backend/test/mysql-ddl.js      源结构：backend/src/migrations/001_init.sql');
+L.push('-- 生成脚本：backend/test/mysql-ddl.js      源结构：data/icpc.db（迁移 001~008 全量应用后的运行库）');
 L.push('-- 表 ' + tables.length + ' 张 / 索引 ' + indexes.length + ' 条 / 域 ' + Object.keys(DOMAIN).length + ' 个');
 L.push('--');
 L.push('-- 与运行库（node:sqlite）的对应关系与差异：');
@@ -176,18 +177,44 @@ L.push('');
 L.push('-- ── 索引（' + indexes.length + ' 条，与 SQLite 同名同列）──');
 L.push('-- 表达式索引按 MySQL 8.0.13+ 函数键写法输出（表达式外层加括号）');
 L.push('--');
-// 顶层逗号切分：括号内的逗号不作分隔符
+// 顶层逗号切分：括号内、单引号内的逗号都不作分隔符
 function splitTop(raw) {
   const out = [];
   let depth = 0;
   let cur = '';
-  for (const ch of raw) {
+  let q = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (q) {
+      cur += ch;
+      if (ch === "'") { if (raw[i + 1] === "'") { cur += "'"; i += 1; } else q = false; }
+      continue;
+    }
+    if (ch === "'") { q = true; cur += ch; continue; }
     if (ch === '(') depth += 1;
     else if (ch === ')') depth -= 1;
     if (ch === ',' && depth === 0) { out.push(cur.trim()); cur = ''; continue; }
     cur += ch;
   }
   if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+/* 去掉 --行注释（保留换行）。必须跳过字符串字面量里的 --，
+   否则注释残留会粘到下一列开头，让列名正则匹配失败而整列被丢弃 */
+function stripSqlComments(s) {
+  let out = '';
+  let q = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (q) {
+      out += ch;
+      if (ch === "'") { if (s[i + 1] === "'") { out += "'"; i += 1; } else q = false; }
+      continue;
+    }
+    if (ch === "'") { q = true; out += ch; continue; }
+    if (ch === '-' && s[i + 1] === '-') { while (i < s.length && s[i] !== '\n') i += 1; out += '\n'; continue; }
+    out += ch;
+  }
   return out;
 }
 function mysqlKeyPart(rawPart) {

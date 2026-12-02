@@ -46,14 +46,19 @@ app.get('/api/health', (req, res) => res.json({
 
 app.get('/api/meta/dicts', (req, res) => res.json({ code: 0, msg: 'ok', data: dict.DICTS }));
 
-/** 由 Express 挂载正则还原出真实前缀，例如 ^\/api\/?(?=\/|$) -> /api */
+/**
+ * 由 Express 挂载正则还原真实前缀。
+ * 注意顺序：source 里的斜杠是转义形态（\/），必须先把 \/ 还原成 /，
+ * 再截断 Express 自动补的可选段/前瞻（?(/|$)、(?!api/)），否则还原后剩下 "/api/?(?=/|$)" 这种脏前缀，
+ * 拼出来的路由路径就没法用 ^/api/ms/ 这类前缀判断了。
+ */
 function mountPrefix(layer) {
   if (!layer.regexp || !layer.regexp.source) return '';
-  return layer.regexp.source
-    .replace(/^\^/, '')
-    .replace(/\/\?\(\?=\/\|\$\)$/, '')
-    .replace(/\(\?:\/\(\.\*\)\)\?$/, '')
-    .replace(/\\\//g, '/');
+  let s = layer.regexp.source.replace(/^\^/, '').replace(/\$$/, '').replace(/\\\//g, '/');
+  const stop = s.search(/\?\(|\(\?=|\(\?!/);
+  if (stop >= 0) s = s.slice(0, stop);
+  if (s === '/' || s === '') return '';
+  return s.replace(/\/+$/, '');   // 前缀末尾不带斜杠，否则和路由自身的 / 拼成 //
 }
 
 app.get('/api/meta/routes', (req, res) => {

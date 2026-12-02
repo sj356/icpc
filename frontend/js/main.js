@@ -11,8 +11,9 @@ import trngov from './views/trngov.js';
 import campgov from './views/campgov.js';
 import contestgov from './views/contestgov.js';
 import nxcgov from './views/nxcgov.js';
+import summergov from './views/summergov.js';
 
-const VIEWS = { ...core, ...people, ...content, ...events, ...intel, ...library, ...trngov, ...campgov, ...contestgov, ...nxcgov };
+const VIEWS = { ...core, ...people, ...content, ...events, ...intel, ...library, ...trngov, ...campgov, ...contestgov, ...nxcgov, ...summergov };
 
 const MENU = [
   { group: '总览', items: [{ key: 'dashboard', label: '工作台' }] },
@@ -39,6 +40,7 @@ const MENU = [
     { key: 'trngov', label: '训练治理台', any: ['trn:read'] },
     { key: 'mygrowth', label: '我的训练成长', any: ['trn:read'] },
     { key: 'campgov', label: '集训治理台', any: ['camp:read'] },
+    { key: 'summergov', label: '暑假集训治理', any: ['ms:read', 'camp:read'] },
     { key: 'mycamp', label: '我的集训', any: ['camp:read', 'camp:signup'] },
     { key: 'camps', label: '寒暑假集训', any: ['camp:read'] },
   ] },

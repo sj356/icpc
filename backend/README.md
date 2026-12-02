@@ -2,8 +2,8 @@
 
 > 课程：《UML 与软件工程建模》软件需求分析实践（学习通讨论区主题 1「ICPC 协会管理功能」）
 > 需求来源：老师功能表 FR-MEM-001~008 + 30 条同学回复 + AI 助教示范答案（FR-MEM-009~012）
-> 交付：`backend/`（Express + node:sqlite，24 个模块 / **450 条接口** / **95 张业务表**）与 `frontend/`（零构建单页应用，10 个视图 / **33 个页面**）；回归 **48 段 780 项冒烟断言全绿**
-> 需求来源含六次讨论的共识清单，功能已全部落地：主题讨论 2「知识点题库管理子系统」47 条回复 → 10 项（4.5 节）、主题讨论 3「训练管理子系统」49 条回复 → 12 项（4.6 节）、主题讨论 4「寒假集训管理」50 条回复 → 15 项（4.7 节）、主题讨论 5「校赛管理」49 条回复 → 11 项（4.8 节）、主题讨论 6「非 XCPC 比赛报名管理」41 条回复 → 10 项（4.9 节）
+> 交付：`backend/`（Express + node:sqlite，26 个模块 / **555 条接口** / **117 张业务表**）与 `frontend/`（零构建单页应用，11 个视图 / **34 个页面**）；回归 **50 段 1040 项冒烟断言全绿**，另有 **5 身份 121 项前端渲染验收**（`node test/uismoke.js all`）
+> 需求来源含七次讨论的共识清单，功能已全部落地：主题讨论 2「知识点题库管理子系统」47 条回复 → 10 项（4.5 节）、主题讨论 3「训练管理子系统」49 条回复 → 12 项（4.6 节）、主题讨论 4「寒假集训管理」50 条回复 → 15 项（4.7 节）、主题讨论 5「校赛管理」49 条回复 → 11 项（4.8 节）、主题讨论 6「非 XCPC 比赛报名管理」41 条回复 → 10 项（4.9 节）、主题讨论 7「暑假集训管理」51 条回复 → 21 项（4.10 节）
 > 时间基准：演示数据以 2026-11-30 为「今天」生成
 
 ---
@@ -26,7 +26,7 @@
 ```powershell
 cd D:\icpc-system\backend
 npm install          # 仅 express + cors
-npm run reset        # 删库 → 建表(75) → 灌演示数据 → 输出统计
+npm run reset        # 删库 → 建表(117) → 灌演示数据 → 输出统计
 npm start            # 监听 http://localhost:5178（同源托管 frontend 静态目录）
 ```
 
@@ -41,7 +41,9 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 | `npm run smoke` | 冒烟测试（**独立 `data/smoke.db`**，不污染演示库） |
 | `node test/probe.js` | 抓 60 个 GET 的返回形状 → `data/probe.txt`（前端照此写） |
 | `node test/probe2.js` | 报表/集训/组队/通知/审计/账号形状 → `data/probe2.txt` |
-| `node test/mysql-ddl.js` | 由运行库镜像生成 `sql/schema-mysql.sql` |
+| `node test/mysql-ddl.js` | 由运行库镜像生成 `sql/schema-mysql.sql`（当前 117 张表 / 2033 个列定义） |
+| `node test/dump-routes.js` | 导出接口清单 → `data/routes.txt`（当前 555 条，README 第 7 节以此对账） |
+| `node test/uismoke.js all` | 前端视图渲染验收：零依赖 DOM 垫片起真实服务，跑 coach / vice_president / director / member / observer 五个身份（121 项） |
 
 ### 演示账号（密码见括号）
 
@@ -104,7 +106,7 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 
 ## 4. 数据模型
 
-共 **95 张业务表**，按域前缀分组。`/api/health` 返回的是 **97**——多出的两张是 `schema_migrations`（迁移台账）与 `sqlite_sequence`（SQLite 自增内部表），不计入业务表；`sql/schema-mysql.sql` 的 95 个 `CREATE TABLE` 与这里的业务表一一对应。
+共 **117 张业务表**，按域前缀分组。`/api/health` 返回的是 **119**——多出的两张是 `schema_migrations`（迁移台账）与 `sqlite_sequence`（SQLite 自增内部表），不计入业务表；`sql/schema-mysql.sql` 的 117 个 `CREATE TABLE` 与这里的业务表一一对应。
 
 | 域 | 前缀 | 表数 | 表清单 |
 | --- | --- | --- | --- |
@@ -114,9 +116,10 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 | 考核 | `asm_` | 4 | asm_rule, asm_record, asm_observation, asm_reward_punish |
 | 题库 | `qb_` | 13 | qb_knowledge, qb_problem, qb_problem_knowledge, qb_solution, qb_wrong_book, qb_favorite, qb_mock_paper, qb_mock_paper_item, qb_feedback, qb_knowledge_prereq, qb_problem_version, qb_testcase, qb_search_scheme |
 | 训练 | `trn_` | 15 | trn_plan, trn_task, trn_task_item, trn_assignment, trn_checkin, trn_score, trn_stage, trn_alert_rule, trn_alert, trn_review, trn_task_template, trn_personal_plan, trn_resource, trn_point_rule, trn_point |
-| 集训 | `camp_` | 13 | camp_camp, camp_signup, camp_schedule, camp_stage_test, camp_summary, camp_leave, camp_plan_version, camp_material, camp_material_record, camp_member_extra, camp_safety_report, camp_notice, camp_course_feedback（后 8 张为主题讨论 4 新增） |
+| 集训 | `camp_` | 26 | camp_camp, camp_signup, camp_schedule, camp_stage_test, camp_summary, camp_leave, camp_plan_version, camp_material, camp_material_record, camp_member_extra, camp_safety_report, camp_notice, camp_course_feedback（后 8 张为主题讨论 4 新增）+ **主题讨论 7 新增 13 张**：camp_roster_lock, camp_roster_change, camp_elimination, camp_fee_plan, camp_fee_payment, camp_stay_apply, camp_outing, camp_blacklist, camp_mentor_slot, camp_mentor_log, camp_entry_test, camp_team_rule, camp_daily_report |
+| 联赛 | `ms_` | 9 | **主题讨论 7 新增**：ms_series（联赛系列）, ms_round（场次）, ms_account（OJ 账号）, ms_registration（场次报名）, ms_result（成绩）, ms_solve（逐题明细）, ms_import_batch（导入批次与回滚）, ms_makeup（补题）, ms_review（三级复盘） |
 | 组队 | `team_` | 3 | team_team, team_member, team_recommend |
-| 赛事 | `ct_` | 24 | ct_contest, ct_registration, ct_result, ct_fee_record（主体 4 张）+ 主题讨论 5 新增 14 张：ct_notice, ct_proposer, ct_problem, ct_problem_review, ct_role, ct_award_rule, ct_publicity, ct_objection, ct_cert, ct_template, ct_issue, ct_checkin_code, ct_checkin, ct_similarity + 主题讨论 6 新增 6 张：ct_form_field, ct_reg_history, ct_trip, ct_doc, ct_team_score（赛事域合计 24 张） |
+| 赛事 | `ct_` | 23 | ct_contest, ct_registration, ct_result, ct_fee_record（主体 4 张）+ 主题讨论 5 新增 14 张：ct_notice, ct_proposer, ct_problem, ct_problem_review, ct_role, ct_award_rule, ct_publicity, ct_objection, ct_cert, ct_template, ct_issue, ct_checkin_code, ct_checkin, ct_similarity + 主题讨论 6 新增 5 张：ct_form_field, ct_reg_history, ct_trip, ct_doc, ct_team_score（赛事域实测 **23** 张；第 6 批另有 1 张 `sys_remind_log` 记在系统域，旧版此处写作 24 系重复计数，已订正） |
 | 画像 | `pf_` | 3 | pf_capability, pf_mbti, pf_recommend |
 | 通知 | `ntf_` | 1 | ntf_message |
 | 报表 | `rpt_` | 1 | rpt_saved |
@@ -125,9 +128,9 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 
 - **审计字段**：所有表含 `created_by / created_at / updated_by / updated_at`，写操作经 `core/audit.js` 自动留痕（含 before/after JSON，可时间线回放）。
 - **逻辑删除**：所有表含 `is_deleted`，所有查询强制带 `is_deleted=0`；除名、退会、成绩更正都是「改状态 + 留痕」，不物理删。
-- **枚举字典化**：`sys_dict` 表 + `core/dict.js` 同源（代码内 **82 组**枚举，接口 `/api/meta/dicts` 全量下发），覆盖会籍、会员类型、入会节点、异动类型、退会原因、角色、难度、题目状态、计划/任务/打卡类型、营期类型与状态、赛事类型、奖项、奖惩类型与项目、申诉对象、消息类型，阶段类型/阶段状态/训练梯队/预警类型/预警状态/补卡审批状态/复盘类型/复盘状态/个人规划状态/资源类型/资源可见范围/队内分工；再加集训治理的 12 组：`camp_checkin_slot`（上午/下午/晚间）、`camp_intensity`（常规/强化/赛前冲刺）、`camp_join_status`（待确认/正常参训/请假中/伤病调整/中途退出/已报到/已离营）、`camp_leave_type`（病假/事假/公假/外出比赛/其他）、`camp_leave_status`（待审批/已通过/已驳回/已销假/已过期未处理）、`camp_notice_level`（普通/紧急置顶）、`camp_notice_target`（全体/按梯队/按分组/指定人员）、`camp_material_type`（教材/讲义/设备/耗材/队服/其他）、`camp_material_action`（领用/归还/换发）、`camp_live_type`（集中住宿/留校/走读/线上参训）、`camp_report_type`（入营报到/离营登记/外出报备/留校申报/晚归未归/突发处置）、`camp_report_status`（已报备/带队已确认/已处置/已闭环）；再加赛事治理的 **20 组**：`ct_notice_type`（赛务通知/赛程变更/结果公示/证书发放）、`ct_notice_level`（普通/紧急置顶）、`ct_notice_target`（全体/按队伍/按人员/按角色）、`ct_proposer_level`（普通/资深/首席）、`ct_problem_source`（征集/自出/题库）、`ct_problem_status`、`ct_seal_status`（未封存/已封存/已解密）、`ct_review_verdict`（通过/修改/驳回）、`ct_role_type`（命题人/评审/裁判/裁判长/监考/签到组/技术支持/志愿者/播报/摄影 共 10 项）、`ct_role_status`（待确认/已确认/已到岗/已离岗/取消）、**`ct_role_slot`（上午场/下午场/晚上/全天，v1.4.1 补）**、`ct_publicity_scope`、`ct_publicity_status`（公示中/已结束/已定稿）、`ct_objection_status`（待处理/已受理/已驳回）、`ct_issue_type`（提交丢失/判题异常/账号机位/题目/其他）、`ct_issue_status`（待处理/处理中/已办结/已驳回）、`ct_checkin_method`（扫码/人工补签）、`ct_board_state`（未开始/实时榜/已封榜/已揭晓/最终榜 共 5 项）、`ct_cert_status`、`ct_similarity_verdict`；再加非 XCPC 报名治理的 **9 组**：`ct_reg_mode`（两者都可/仅个人/仅队伍/不通过系统报名）、`ct_reg_field_type`（单行/多行/数字/日期/单选/多选/附件）、`ct_division`（C++A/C++B/Java/C/Python/软件类个人/软件类团队/团队程序设计/其他 共 9 项）、`ct_transport`（高铁动车/普速火车/长途大巴/飞机/自驾/学校统一包车）、`ct_trip_status`（待审批/已批准/已驳回/出行中/已归来销假）、`ct_doc_type`（报名表/证件照/身份证明/准考证参赛证/参赛回执/保险凭证/获奖证书扫描件/赛事通知文件/其他）、`ct_result_source`（人工录入/批量导入/校内赛同步）、`ct_remind_scene`（报名截止催办/缴费催办/参赛材料催办/行程确认催办）、以及扩了 `waitlist` 取值的 `ct_reg_status`（草稿/待审/已通过/候补/已驳回/已撤回/已确认参赛）；后端 `validate()` 拦截非法取值（统一 **40002**），前端下拉、表格中文回显与报表表头复用同一份。
-- **索引**：共 **55 条**带定义索引（40 条普通 + 15 条业务唯一约束），按域分布 `ct_ 26 / camp_ 10 / trn_ 8 / qb_ 6 / mem_ 2 / sys_ 2 / ntf_ 1`。代表性普通索引如 `idx_member_status`、`idx_checkin_member`、`idx_assignment_member`、`idx_problem_status`、`idx_apply_stage`、`idx_ntf_user`、`idx_audit_resource`、`idx_wrongbook_member`、`idx_favorite_member`、`idx_problemver_problem`、`idx_testcase_problem`、`idx_prereq_knowledge`、`idx_stage_plan`、`idx_alert_member`、`idx_review_member`、`idx_resource_knowledge`，集训域另有 `idx_cleave_camp`、`idx_cleave_member`、`idx_cmat_camp`、`idx_cmrec_camp`、`idx_cnotice_camp`、`idx_csafe_camp`、`idx_cfb_camp`、`idx_cver_tpl`。15 条唯一约束：`uq_personal_plan(member_id,week_start)`、`uq_point(member_id,period)`、`uq_cver(camp_id,version_no)`、`uq_cextra(camp_id,member_id)`，赛事域 7 条 `uq_ctprop(contest_id,member_id)`、`uq_ctprob_code(contest_id,code)`、`uq_ctaward(contest_id,member_id)`、`uq_ctcert_no(cert_no)`、`uq_ctcert_vc(verify_code)`、`uq_ctcheckin(contest_id,member_id)`、**`uq_ctrole(contest_id,member_id,role,IFNULL(duty_date,''),IFNULL(slot,''))`**——最后一条是 v1.4.1 修正版：初版漏 `slot`，导致同一裁判「上午场 + 下午场」连班被库直接拒；用 `IFNULL` 归一是因为 NULL 不参与唯一性判断，可空列不包就会让约束静默失效。MySQL 版同名同列（函数索引按 MySQL 8.0.13+ 函数键写法导出）。
-- **迁移分七支**：`001_init.sql` 建主体 49 表；`002_qb_ext.sql` 为题库域增量（9 张新表 + `qb_knowledge` 加 3 列 + `qb_problem` 加 5 列 + 5 条索引）；`003_trn_ext.sql` 为训练域增量（9 张新表 + `trn_task` 加 6 列 stage_id/tier/team_id/template_id/publish_at/weight + `trn_checkin` 加 10 列补卡与内容结构化字段 + mem_member.tier` + 6 条索引）；`004_camp_ext.sql` 为集训域增量：**8 张新表**（camp_leave、camp_plan_version、camp_material、camp_material_record、camp_member_extra、camp_safety_report、camp_notice、camp_course_feedback）+ **21 列扩展**（camp_camp 6 列 current_version / template_from / checkin_slots / intensity / room / contact_note；camp_signup 3 列 reject_reason / waitlist_pos / tier；qb_mock_paper 3 列 camp_id / round_no / standings_note；trn_checkin 3 列 camp_id / slot / checkin_code；trn_review 2 列 camp_id / day_no；trn_resource 2 列 camp_id / schedule_id；trn_point、asm_reward_punish 各 1 列 camp_id）+ **10 条索引**；`005_contest_ext.sql` 为赛事域增量：**14 张新表**（ct_notice、ct_proposer、ct_problem、ct_problem_review、ct_role、ct_award_rule、ct_publicity、ct_objection、ct_cert、ct_template、ct_issue、ct_checkin_code、ct_checkin、ct_similarity）+ **7 列扩展**（`ct_result.award_source / cert_id`；`ct_contest.board_state / board_reveal / freeze_at / public_rank / template_id`）+ **18 条索引（含 7 条唯一约束）**；`006_ct_role_slot.sql` 为 v1.4.1 的索引兜底修正（`DROP INDEX IF EXISTS uq_ctrole` + 含 `slot` 重建），保证已建库与新库结构收敛一致；`007_nxc.sql` 为非 XCPC 报名域增量：**6 张新表**（ct_form_field 报名字段模板、ct_reg_history 报名状态留痕、ct_trip 外出行程与保险、ct_doc 参赛材料、ct_team_score 团体总分、sys_remind_log 催办去重）+ **17 列扩展**（`ct_contest` 8 列 reg_mode / division_config / official_url / need_trip_approve / remind_days / min_members / max_members / allow_waitlist；`ct_registration` 6 列 division / form_data / waitlist_pos / resubmit_count / paid_at / withdrawn_at；`ct_result` 3 列 division / rank_national / source）+ **9 条索引（含 4 条唯一约束）**。各支文件头逐条标注「功能编号 ↔ 表列 ↔ 讨论区热度」与暂缓清单，是统一的溯源口径；迁移台账记在 `schema_migrations`，**每支只执行一次**，重复执行安全（因此改结构必须新开一支，见 12.4 规则 9）。
+- **枚举字典化**：`sys_dict` 表 + `core/dict.js` 同源（代码内 **106 组**枚举，接口 `/api/meta/dicts` 全量下发），覆盖会籍、会员类型、入会节点、异动类型、退会原因、角色、难度、题目状态、计划/任务/打卡类型、营期类型与状态、赛事类型、奖项、奖惩类型与项目、申诉对象、消息类型，阶段类型/阶段状态/训练梯队/预警类型/预警状态/补卡审批状态/复盘类型/复盘状态/个人规划状态/资源类型/资源可见范围/队内分工；再加集训治理的 12 组：`camp_checkin_slot`（上午/下午/晚间）、`camp_intensity`（常规/强化/赛前冲刺）、`camp_join_status`（待确认/正常参训/请假中/伤病调整/中途退出/已报到/已离营）、`camp_leave_type`（病假/事假/公假/外出比赛/其他）、`camp_leave_status`（待审批/已通过/已驳回/已销假/已过期未处理）、`camp_notice_level`（普通/紧急置顶）、`camp_notice_target`（全体/按梯队/按分组/指定人员）、`camp_material_type`（教材/讲义/设备/耗材/队服/其他）、`camp_material_action`（领用/归还/换发）、`camp_live_type`（集中住宿/留校/走读/线上参训）、`camp_report_type`（入营报到/离营登记/外出报备/留校申报/晚归未归/突发处置）、`camp_report_status`（已报备/带队已确认/已处置/已闭环）；再加赛事治理的 **20 组**：`ct_notice_type`（赛务通知/赛程变更/结果公示/证书发放）、`ct_notice_level`（普通/紧急置顶）、`ct_notice_target`（全体/按队伍/按人员/按角色）、`ct_proposer_level`（普通/资深/首席）、`ct_problem_source`（征集/自出/题库）、`ct_problem_status`、`ct_seal_status`（未封存/已封存/已解密）、`ct_review_verdict`（通过/修改/驳回）、`ct_role_type`（命题人/评审/裁判/裁判长/监考/签到组/技术支持/志愿者/播报/摄影 共 10 项）、`ct_role_status`（待确认/已确认/已到岗/已离岗/取消）、**`ct_role_slot`（上午场/下午场/晚上/全天，v1.4.1 补）**、`ct_publicity_scope`、`ct_publicity_status`（公示中/已结束/已定稿）、`ct_objection_status`（待处理/已受理/已驳回）、`ct_issue_type`（提交丢失/判题异常/账号机位/题目/其他）、`ct_issue_status`（待处理/处理中/已办结/已驳回）、`ct_checkin_method`（扫码/人工补签）、`ct_board_state`（未开始/实时榜/已封榜/已揭晓/最终榜 共 5 项）、`ct_cert_status`、`ct_similarity_verdict`；再加非 XCPC 报名治理的 **9 组**：`ct_reg_mode`（两者都可/仅个人/仅队伍/不通过系统报名）、`ct_reg_field_type`（单行/多行/数字/日期/单选/多选/附件）、`ct_division`（C++A/C++B/Java/C/Python/软件类个人/软件类团队/团队程序设计/其他 共 9 项）、`ct_transport`（高铁动车/普速火车/长途大巴/飞机/自驾/学校统一包车）、`ct_trip_status`（待审批/已批准/已驳回/出行中/已归来销假）、`ct_doc_type`（报名表/证件照/身份证明/准考证参赛证/参赛回执/保险凭证/获奖证书扫描件/赛事通知文件/其他）、`ct_result_source`（人工录入/批量导入/校内赛同步）、`ct_remind_scene`（报名截止催办/缴费催办/参赛材料催办/行程确认催办，**主题 7 复用本组并补 `ms_reg` 多校赛报名截止催办 / `ms_makeup` 补题逾期催办两个取值**）、以及扩了 `waitlist` 取值的 `ct_reg_status`（草稿/待审/已通过/候补/已驳回/已撤回/已确认参赛）；**再加暑假集训治理的 24 组**：`ms_platform`（杭电/牛客/Codeforces/洛谷/其他）、`ms_series_status`（筹备中/进行中/已结束/已归档）、`ms_round_status`（未开始/进行中/已结束/成绩已导入/已归档）、`ms_reg_status`（待确认/已确认/已取消/候补/缺席）、`ms_solve_status`（未过/已过/补题中/已补过/已核验）、`ms_result_source`（人工录入/榜单导入）、`ms_makeup_status`（待补/补题中/已补过/已核验/已逾期）、`ms_makeup_source`（自动生成/人工补录）、`ms_review_level`（个人/队伍/场次）、`roster_lock_stage`（拟定/公示中/已锁定/已归档）、`roster_change_type`（加入/移出/换人/梯队调整）、`roster_change_status`（待一审/待二签/已通过/已驳回/已撤销）、`elimination_type`（缺勤淘汰/自愿退出/违纪除名/其它）、`elimination_status`（预警中/已确认/已回滚）、`camp_fee_status`（未缴/部分/已缴/减免/退款）、`camp_fee_method`（现金/转账/支付宝/微信/校园卡/其他）、`stay_apply_status`（待审/已通过/已驳回/已撤销）、`outing_type`（离校办事/就医/回家/参赛/其他）、`outing_status`（在途/已归/逾期/异常）、`blacklist_source`（无故缺席/迟到累计/违纪/申诉/其它）、`blacklist_level`（提醒/限制报名/禁止报名）、`blacklist_status`（生效中/已解除）、`mentor_mode`（一对一/小组/集中讲评）、`team_rule_mode`（蛇形分组/新老搭配/自由组队/指定组队）；后端 `validate()` 拦截非法取值（统一 **40002**），前端下拉、表格中文回显与报表表头复用同一份。
+- **索引**：共 **96 条**带定义索引（**63 条普通 + 33 条业务唯一约束**），按域分布 `camp_ 32 / ct_ 26 / ms_ 18 / trn_ 8 / qb_ 6 / mem_ 2 / sys_ 2 / ntf_ 1 / team_ 1`。代表性普通索引如 `idx_member_status`、`idx_checkin_member`、`idx_assignment_member`、`idx_problem_status`、`idx_apply_stage`、`idx_ntf_user`、`idx_audit_resource`、`idx_wrongbook_member`、`idx_favorite_member`、`idx_problemver_problem`、`idx_testcase_problem`、`idx_prereq_knowledge`、`idx_stage_plan`、`idx_alert_member`、`idx_review_member`、`idx_resource_knowledge`，集训域另有 `idx_cleave_camp`、`idx_cleave_member`、`idx_cmat_camp`、`idx_cmrec_camp`、`idx_cnotice_camp`、`idx_csafe_camp`、`idx_cfb_camp`、`idx_cver_tpl`。33 条唯一约束：`uq_personal_plan(member_id,week_start)`、`uq_point(member_id,period)`、`uq_cver(camp_id,version_no)`、`uq_cextra(camp_id,member_id)`，赛事域 7 条 `uq_ctprop(contest_id,member_id)`、`uq_ctprob_code(contest_id,code)`、`uq_ctaward(contest_id,member_id)`、`uq_ctcert_no(cert_no)`、`uq_ctcert_vc(verify_code)`、`uq_ctcheckin(contest_id,member_id)`、**`uq_ctrole(contest_id,member_id,role,IFNULL(duty_date,''),IFNULL(slot,''))`**——最后一条是 v1.4.1 修正版：初版漏 `slot`，导致同一裁判「上午场 + 下午场」连班被库直接拒；用 `IFNULL` 归一是因为 NULL 不参与唯一性判断，可空列不包就会让约束静默失效。MySQL 版同名同列（函数索引按 MySQL 8.0.13+ 函数键写法导出）。**主题讨论 7 新增 41 条（普通 23 + 唯一 18）**：ms 域 `uq_msname(name, year)`、`uq_msround(series_id, round_no)`、`uq_msacct(member_id, platform, handle)`、`uq_msreg(round_id, member_id)`、`uq_msres(round_id, IFNULL(member_id,0), IFNULL(handle,''))`、`uq_mssolve(round_id, member_id, prob_code)`、`uq_msmakeup(member_id, prob_code, IFNULL(round_id,0))`、`uq_msreview(IFNULL(round_id,0), level, IFNULL(team_id,0), IFNULL(member_id,0))`；camp 域 `uq_rosterlock(camp_id, lock_no)`、`uq_campfeeplan(camp_id, item)`、`uq_campfeepay(camp_id, member_id, item)`、`uq_campstay(camp_id, member_id, start_date)`、`uq_campout(member_id, out_at)`、`uq_campbl(member_id, effective_from)`、`uq_mentorslot(camp_id, staff_member_id, slot_date, start_time)`、`uq_entrytest(camp_id, member_id, test_name)`、`uq_teamrule(camp_id, version)`、`uq_dailyreport(camp_id, report_date)`。其中 `uq_msres` / `uq_msmakeup` / `uq_msreview` 三条是**表达式唯一索引**（把可空列用 `IFNULL(x,'')` / `IFNULL(x,0)` 包起来）——NULL 不参与唯一性判断，可空列不包就会让约束静默失效，这是 `uq_ctrole` 那次教训（见上）在这批表上的推广应用；`ms_review` 与 `ms_makeup` 的 `round_id / team_id / member_id` 都可能为空（个人复盘 / 队伍复盘 / 场次复盘同表，非场次补题为长期未 AC 记录），不包 `IFNULL` 就会出现「同一人同一层的重复记录库拦不住」的问题。
+- **迁移分八支**：`001_init.sql` 建主体 49 表；`002_qb_ext.sql` 为题库域增量（9 张新表 + `qb_knowledge` 加 3 列 + `qb_problem` 加 5 列 + 5 条索引）；`003_trn_ext.sql` 为训练域增量（9 张新表 + `trn_task` 加 6 列 stage_id/tier/team_id/template_id/publish_at/weight + `trn_checkin` 加 10 列补卡与内容结构化字段 + mem_member.tier` + 6 条索引）；`004_camp_ext.sql` 为集训域增量：**8 张新表**（camp_leave、camp_plan_version、camp_material、camp_material_record、camp_member_extra、camp_safety_report、camp_notice、camp_course_feedback）+ **21 列扩展**（camp_camp 6 列 current_version / template_from / checkin_slots / intensity / room / contact_note；camp_signup 3 列 reject_reason / waitlist_pos / tier；qb_mock_paper 3 列 camp_id / round_no / standings_note；trn_checkin 3 列 camp_id / slot / checkin_code；trn_review 2 列 camp_id / day_no；trn_resource 2 列 camp_id / schedule_id；trn_point、asm_reward_punish 各 1 列 camp_id）+ **10 条索引**；`005_contest_ext.sql` 为赛事域增量：**14 张新表**（ct_notice、ct_proposer、ct_problem、ct_problem_review、ct_role、ct_award_rule、ct_publicity、ct_objection、ct_cert、ct_template、ct_issue、ct_checkin_code、ct_checkin、ct_similarity）+ **7 列扩展**（`ct_result.award_source / cert_id`；`ct_contest.board_state / board_reveal / freeze_at / public_rank / template_id`）+ **18 条索引（含 7 条唯一约束）**；`006_ct_role_slot.sql` 为 v1.4.1 的索引兜底修正（`DROP INDEX IF EXISTS uq_ctrole` + 含 `slot` 重建），保证已建库与新库结构收敛一致；`007_nxc.sql` 为非 XCPC 报名域增量：**6 张新表**（ct_form_field 报名字段模板、ct_reg_history 报名状态留痕、ct_trip 外出行程与保险、ct_doc 参赛材料、ct_team_score 团体总分、sys_remind_log 催办去重）+ **17 列扩展**（`ct_contest` 8 列 reg_mode / division_config / official_url / need_trip_approve / remind_days / min_members / max_members / allow_waitlist；`ct_registration` 6 列 division / form_data / waitlist_pos / resubmit_count / paid_at / withdrawn_at；`ct_result` 3 列 division / rank_national / source）+ **9 条索引（含 4 条唯一约束）**；`008_summer.sql`（456 行）为暑假集训域增量（主题讨论 7）：**22 张新表 = `ms_` 域 9 张**（ms_series、ms_round、ms_account、ms_registration、ms_result、ms_solve、ms_import_batch、ms_makeup、ms_review）**+ `camp_` 域 13 张**（camp_roster_lock、camp_roster_change、camp_elimination、camp_fee_plan、camp_fee_payment、camp_stay_apply、camp_outing、camp_blacklist、camp_mentor_slot、camp_mentor_log、camp_entry_test、camp_team_rule、camp_daily_report）+ **11 条 ALTER 增列**（`camp_camp` 6 列 roster_public_days / roster_status / absence_threshold / curfew_time / stay_required / fee_notice；`camp_signup` 3 列 confirm_deadline / confirmed_at / auto_released；`team_team` 2 列 camp_id / rule_from）+ **41 条索引（普通 23 + 唯一 18，其中 3 条为 `IFNULL` 表达式唯一索引）**。这批的表头注释是 4.10 节 21 项功能对照与暂缓清单的唯一楼号来源。各支文件头逐条标注「功能编号 ↔ 表列 ↔ 讨论区热度」与暂缓清单，是统一的溯源口径；迁移台账记在 `schema_migrations`，**每支只执行一次**，重复执行安全（因此改结构必须新开一支，见 12.4 规则 9）。
 - **无数据库级外键**：关联完整性放在服务层事务里校验（便于分库与演示期改结构），`sql/schema-mysql.sql` 头部注释已说明。
 
 演示库规模（`npm run reset` 后）：会员 31、入会申请 11、知识点 57、题目 72、任务 22、任务下发 616、打卡 1032、成绩 407、营期 3、课表 96、队伍 4、赛事 5、成绩 8、报销 4、考核记录 29、能力画像 28、推题 30、消息 140、账号 7；题库治理增量——错题本 200 条、收藏题单 75 条、模拟赛套题 3 套（含 14 个条目）、纠错工单 10 单、前置依赖 18 条、题目版本快照 28 版、测试用例 115 个、常用检索方案 5 条；训练治理增量——训练阶段 3 段、预警规则 4 条 + 预警台账 18 条、补卡申请样例 6 条（待审/批准/驳回各有）、训练复盘 12 篇、任务模板 3 个 + 1 个定时下发任务、个人周规划 16 份（含改过版本留痕）、训练资源 8 条、集训治理增量——3 个营期全部配好签到时段与训练强度、营内模拟赛 3 场（含 2 场已出榜 1 场草稿）、每日小结 45 篇（覆盖 5 天）、请假 5 单（待审/已通过/已驳回/已销假各有）、公告 3 条（全员回执 / 按梯队定向 / 无需回执各一）、物资 5 类 388 件 + 领用流水 20 条、营员扩展档案 17 人（床位与应急联系人全覆盖，含集中住宿/留校/走读三种）、安全报备 5 条（高中低风险与已报备→已确认→已处置→已闭环四档状态）、课程反馈 23 条（匿名 8 条）、课表版本快照 3 版（含 2 个可复用模板）、候补 3 人 + 带原因的拒绝 2 条、集训积分结算 10 人、营期奖惩 2 条、按营归集打卡 96 条（全部带时段与签到码）、归档到课次的资料 9 份；**校赛治理增量**——2 条赛事公告（含回执）、4 名命题人（含 NDA 签署与采用题数）、6 道赛题（2 道封存、2 道已公开回流）+ 6 条评审记录、9 条角色排班（覆盖签到组/裁判长/主审/监考/裁判/命题人/技术支持/志愿者，含同时段连班用例）、1 份奖项比例规则并据此评出 4 条奖次、1 次成绩公示 + 1 条已处理异议、12 张获奖证书（编号 `CTC003-001..` / 校验码 `SMOKE0001..` 可直接用于免登录核验）、1 个「校赛标准模板（个人赛 40 队）」、2 条赛中工单（待处理 + 已办结）、2 个签到码 + 12 条签到（含 3 条迟到）、滚榜状态置 `final` 且 4 档全解锁、3 条查重结果（93% 认定 / 88% 待核查 / 62%）；**非 XCPC 报名治理增量**——赛事总数 7 场（新增「2026 GPLT 天梯赛」= 仅队伍报名、「2026 码蹄杯」= 个人 + 队伍都可，均配好开放组别），蓝桥杯改造成「配置化通用报名」示范赛：报名字段模板 9 项（蓝桥杯 6 项 + 天梯赛 2 项 + 码蹄杯 1 项，含身份证号、手机号 2 个敏感脱敏字段与组别单选项）、报名 20 条覆盖已通过 14 / 待审 3 / 候补 2（带位次）/ 已撤回 1 四种状态（另有 1 条被驳回后已改完重提回到待审）、状态留痕 18 条（提交 6 / 通过 7 / 转候补 2 / 驳回 1 / 重提 1 / 撤回 1，驳回与递补均带原因）、外出行程 2 条（1 条已批准、1 条待审批，均带紧急联系人脱敏电话、车次酒店与保单号）、参赛材料 7 份（已核验 3 份 / 待核验 4 份）、团体总分 3 条（天梯赛按队 × 组别，含校内名次）、催办去重记录 3 条（2 条未报名 + 1 条未缴费）；天梯赛个人成绩 9 条按 `import` 来源 + 组别入库，验证分组排名；账号 **8 个**（7 个角色演示账号 + 1 个招新流程自动开出的学号式账号）。
@@ -285,6 +288,47 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 
 **本期暂缓（讨论区提到但按共识不做）**：外部赛事官网自动报名与爬虫（第 2/10/14/18/22/38 楼，官网有账号与验证码，且代提交存在合规风险，系统只登记 `official_url` 并跳转）、在线支付与自动退费（第 4/15/27/29/31/37 楼）、车辆调度与自动订票（第 6/8/9/16/29/30 楼，只做行程登记与审批）、参赛经验分享社区（第 1/9/16/29 楼，沿用 4.8 节已有的 `/contests/experience` 只读归档）、官网成绩自动同步（第 14/29 楼，成绩仍走 `ct_result.source=import` 批量录入）、智能匹配队友（第 28/29 楼，已有 4.6 节的互补度推荐，不重复做）、AI 生成赛事报告。
 
+### 4.10 主题讨论 7「暑假集训管理」· 8 条需求展开为 21 项落地
+
+需求取自主题讨论 7：老师给出 **FR-SUM-001 人员确定 / 002 队伍组织 / 003 多校训练管理 / 004 每日训练安排 / 005 集训考勤 / 006 多校赛成绩管理 / 007 集体活动 / 008 集训总结**，51 条回复。落点分两个域：**多校联赛域 `ms_`（9 张表 / 48 条接口）**承接 003 与 006，**集训名单治理与后勤域 `camp_`（本批新增 13 张表）**承接 001、005 与集体活动、总结。讨论区最集中的三条诉求决定了本批的骨架——「杭电、牛客这类多校赛要成系列管，赛程要能排」（43/25/37/18/33/50 楼）、「自动抓榜不要做，改成手动录入 + 榜单 CSV 导入且能回滚」（50/48/37/33/25/19/12/1 楼）、「名单必须公示满 N 天后锁定，锁定后变更要双签」（34/35 楼）。功能编号与 `008_summer.sql` 文件头、`msleague.js` / `campops.js` 模块注释、`#/summergov` 页签（①~⑱）共用同一套口径；治理台两套清单 `GET /ms/summary`（10 项）+ `GET /camps/:id/ops-summary`（15 项）一次算完 21 项落地度。
+
+| # | 功能 | 讨论区出处 | 数据表 / 字段 | 关键接口 | 页签 |
+| --- | --- | --- | --- | --- | --- |
+| ① | 多校联赛系列与场次 | FR-SUM-003/006 + 43/25/37/18/33/50 楼 | `ms_series`（`uq_msname(name,year)`）+ `ms_round`（`round_no / contest_date / start_time / duration_min / problem_count / reg_deadline`） | `GET/POST /ms/series`、`GET /ms/series/:sid/detail`、`GET/POST /ms/series/:sid/rounds`、`GET/PATCH/DELETE /ms/rounds/:rid` | ② 系列与场次 |
+| ② | 赛程日历与冲突校验 | 43/18/37 楼（多校赛集中在暑假，撞车要当场发现） | `ms_round.contest_date / start_time / duration_min`，接口内跨场次比对时段 | `GET /ms/calendar?from=&to=`（返回 `calendar[].list` 与 `conflictRounds`）、`POST /ms/rounds/:rid`（撞车 40235，`accept_conflict=1` 放行并回 `conflicts`） | ③ 赛程日历 |
+| ③ | 报名截止与催办 | 43/30/27/20 楼（截止无人提醒是最大痛点） | `ms_round.reg_deadline` + 复用 `sys_remind_log`（`scene=ms_reg / ms_makeup`，`uq_remindlog` 四列去重） | `POST /ms/rounds/:rid/reminders/scan`（幂等扫描，支持 `scenes / nodes / ignore_window`，回 `items + pushed`） | ⑤ 报名与递补 |
+| ④ | OJ 账号绑定 | 19 楼「外校账号绑定」；43/25 楼（报名与成绩都要 handle） | `ms_account`（`uq_msacct(member_id,platform,handle)`） | `GET/POST /ms/accounts`、`PATCH/DELETE /ms/accounts/:aid`、`GET /ms/accounts/gap`（缺 handle 名单，供导入前补号） | ④ OJ 账号 |
+| ⑤ | 场次报名与名单一致性 | 35 楼（报名名单必须与锁定名单一致） | `ms_registration`（`status` 走 `ms_reg_status`，含 `waitlist`）、`ms_round.capacity` | `GET/POST /ms/rounds/:rid/registrations`、`POST /ms/rounds/:rid/registrations/from-roster`、`GET/PATCH /ms/registrations/:id`、`POST /ms/registrations/:id/sync-handle` | ⑤ 报名与递补 |
+| ⑥ | 成绩双模式录入 | 50/48/37/33/25/19/12/1 楼共识（不做抓榜） | `ms_result`（`source=manual/import`）、`ms_solve` | `GET/POST /ms/rounds/:rid/results`（已确认再录需 `force=1`，40244）、`POST /ms/rounds/:rid/results/confirm` | ⑥ 成绩与导入 |
+| ⑦ | 成绩导入批次与可回滚 | 1/22 楼（导入要能追溯谁在何时导了哪份文件） | `ms_import_batch`（`file_name / row_count / matched / unmatched / rollback_at`） | `POST /ms/rounds/:rid/results/import`（未匹配超阈值 40240 整批回滚）、`GET /ms/rounds/:rid/batches`、`POST /ms/batches/:bid/rollback` | ⑥ 成绩与导入 |
+| ⑧ | 逐题明细（补题数据源） | 18 楼（未过题自动生成次日补题清单，最费人工） | `ms_solve`（`uq_mssolve(round_id,member_id,prob_code)`，`status` 走 `ms_solve_status`） | `GET/POST /ms/rounds/:rid/solves`（补录保留全字段，不静默清零）、`GET /ms/rounds/:rid/analysis`（无明细 40245） | ⑦ 逐题明细 |
+| ⑨ | 补题闭环 | 39/44/35/18/10/17/22/7/4 楼（题单、完成率、排行榜） | `ms_makeup`（`pending→doing→solved→verified`，逾期单列 `status=overdue`、`due_at / source`） | `POST /ms/rounds/:rid/makeups/generate`、`GET/POST /ms/makeups`、`PATCH /ms/makeups/:id`、`POST /ms/makeups/scan-overdue`、`POST /ms/makeups/:id/sync-wrongbook`、`GET /ms/makeups/stats` | ⑧ 补题闭环 |
+| ⑩ | 赛后复盘 | 18 楼（并入 006）；13/25 楼（讲评要点要留档） | `ms_review`（`level` 走 `ms_review_level`：personal/team/round，`uq_msreview` 防同级重复） | `GET/POST /ms/reviews`（重复 40243，`overwrite=1` 覆盖）、`GET/PATCH/DELETE /ms/reviews/:vid` | ⑨ 赛后复盘 |
+| ⑪ | 名单公示与锁定 | 35 楼「公示 3 天后锁定名单」 | `camp_roster_lock`（`lock_no / stage` 走 `roster_lock_stage`、`public_days / member_ids / member_count`） | `GET/POST /camps/:id/roster/locks`（无通过报名 40265）、`PATCH /camp-roster-locks/:lid/stage`（未满公示天数 40264、重开 40263） | ⑪ 名单与变更 |
+| ⑫ | 锁定后变更审批（双签） | 35 楼（需双方队长与竞赛部双重审批） | `camp_roster_change`（`change_type / approve_status`，`type+member+待审` 唯一） | `GET/POST /camps/:id/roster-changes`（重复提交 40267）、`POST /camp-roster-changes/:cid/approve`（二签越权 40268）、`POST /camp-roster-changes/:cid/cancel` | ⑪ 名单与变更 |
+| ⑬ | 营内淘汰与候补补录 | 35 楼（缺勤达阈值触发预警与除名）；34 楼（除名要写原因与谈话） | `camp_elimination`（`elimination_type / talk_note / replaced_by / roster_change_id`）；缺勤口径 `absenceOf` 回 `slotCount / spanDays / sundayDays / weekdayDays / window` | `GET /camps/:id/absence-alert`（阈值取 `camp_camp.absence_threshold`）、`GET/POST /camps/:id/eliminations`（除名缺谈话 40270）、`POST /camp-eliminations/:eid/rollback` | ⑫ 缺勤与淘汰 |
+| ⑭ | 集训费用台账 | 16 楼（标准配置 / 缴费登记 / 欠费提醒 / 票据导出）；28/7 楼（不做在线支付） | `camp_fee_plan`（`amount / standard_note / status`）+ `camp_fee_payment`（`expect_amount / paid_amount / method / voucher_no / remind_count`） | `GET/POST /camps/:id/fee-plans`（重名 40272）、`GET /camps/:id/fee-audit`（`paidCount` 按笔、`paidPeople` 按人、`owing` 欠额）、`POST /camps/:id/fee-payments` + `/export`、`POST /camps/:id/fee-reminders/scan` | ⑬ 费用台账 |
+| ⑮ | 留校申请与材料管理 | 41 楼原文主张（线上申请 + 家长知情同意书 + 辅导员联系方式 + 审核存档） | `camp_stay_apply`（`consent_ref / counselor_name / counselor_phone / safety_confirm / status / reviewer`） | `GET/POST /camps/:id/stay-applies`（缺同意书 40275、手机号 40276）、`PATCH /camp-stay-applies/:aid`（含 `op:'reject'` 兼容）、`POST /camp-stay-applies/:aid/approve`、`GET /camps/:id/stay-applies/export` | ⑭ 留校与外出 |
+| ⑯ | 离营 / 外出登记与归寝闭环 | 35 楼（签到附安全确认 + 离营登记）；3 楼（伤病应急与家校推送） | `camp_outing`（`outing_type / out_at / expect_back_at / actual_back_at / status / approver`） | `GET/POST /camps/:id/outings`（同时段重复 40279）、`POST /camp-outings/:oid/back`（销假）、`GET /camps/:id/outings/overdue`（回 `nowTime / overdueHours`，供前端红牌） | ⑭ 留校与外出 |
+| ⑰ | 黑名单与报名限制 | 14 楼（往年无故缺席限制报名，仅 1 人提出，故只做登记 + 拦截提示） | `camp_blacklist`（`level` 走 `blacklist_level`：warn/block，`source / effective_from / to / status / release_note`） | `GET/POST /camp-blacklist`（block 级越权 40282）、`POST /camp-blacklist/check`、`POST /camp-blacklist/:bid/release`（已解除 40281）、报名侧拦截 40262 | ⑮ 黑名单 |
+| ⑱ | 教练 / 导师排班与指导记录 | 37 楼「排班与指导记录」；25 楼「导师点评」 | `camp_mentor_slot`（`slot_date / time_start / time_end / mentor_* / status`）+ `camp_mentor_log`（`slot_id / mode / log_date / followup / duration_min`） | `GET/POST /camps/:id/mentor-slots`（日期非法 40283，重叠检测补传 `slot_date`）、`GET/POST /camps/:id/mentor-logs`（缺学员 40284，导师由 `slot_id` 带出）、`GET /camps/:id/mentor-coverage` | ⑯ 导师排班 |
+| ⑲ | 入营测试成绩 | 001 人员确定；34/35 楼（分梯队要有依据） | `camp_entry_test`（`score / rank_in_camp / tier / source / tested_at`） | `GET/POST /camps/:id/entry-tests`（批量返回 id 数组）、`DELETE /camp-entry-tests/:eid` | ⑰ 入营与分组 |
+| ⑳ | 组队规则配置 | 002 队伍组织；24 楼「蛇形分组 / 新老搭配」 | `camp_team_rule`（`mode` 走 `team_rule_mode`、`team_size / allow_cross_grade / senior_ratio / version`） | `GET/POST /camps/:id/team-rules`（每组 2-6 人 40286）、`POST /camps/:id/team-rules/preview`（真实预览不落库）、`POST /camp-team-rules/:trid/apply`（已存在分组 40287 需 `force=1`） | ⑰ 入营与分组 |
+| ㉑ | 集训每日一报 | 19 楼「自动生成并推送」；13/25 楼（数据看板同源） | `camp_daily_report`（`report_date / attendance / task_stat / makeup_stat / roster_stat / safety` 五段 JSON、`status / publisher / pushed`） | `GET /camps/:id/daily-reports`、`POST /camps/:id/daily-reports/generate`（同日重复 40288 需 `force=1`，`date` 非法 40290）、`POST /camp-daily-reports/:dr/publish` | ⑱ 每日一报 |
+
+**这一期的设计取舍**
+
+- **抓榜一律不做**：50/48/37/33/25/19/12/1 楼一致的判断是「外站有账号与验证码，抓取既不合规也不稳定」。因此成绩走「人工录入 + 榜单 CSV 导入」双模式，导入行强制 `source=import` 并落 `ms_import_batch`，可整批回滚；`website` 字段只登记链接，后端不发起任何外呼。
+- **补题的根在逐题明细**：`ms_makeup` 不是独立表，而是 `ms_solve` 里未通过题目的投影。因此 ⑦ 分析接口在没有明细时直接 40245 早退，而不是回一张空表——「看起来能用、实际没数据」是这一期最容易出的错。补题核验通过后同步错题本（`sync-wrongbook`）按「题号 → 标题 → 模糊标题」三级匹配，因此导入环节必须保住题目标题：`keepTitle` 从本场历史明细回捞同名题号的标题（**故意不带 `is_deleted=0`**，因为 full 模式先软删旧行），否则三级匹配全落空、补题永远同步不进错题本。
+- **名单是唯一的报名来源**：`rosterOf(camp_id)` 先取 `stage='locked'` 的最新一轮名单，没有锁定才回落到 `camp_signup.status='approved'`，两者都没有则 40250。逾期未确认的报名由 `registrations/auto-release` 释放名额并按候补顺位递补，**递补结果直接写 `confirmed` + `confirmed_at`**（初版写 `pending`，导致再扫一次又被当成待确认重复递补，幂等不成立）。
+- **锁定不是死档**：`stage` 走 `draft→publicizing→locked→archived`，未满公示天数 40264、重开已公示轮次 40263、删除已锁定名单 40266（引导去提交变更单）、变更单必须双签（二签需 `camp:roster`，越权 40268）。除名强制附 `talk_note`（40270），对应 34 楼「淘汰要有人情味」。
+- **时间字段统一归一化**：`camp_camp.checkin_slots` 有两代格式（数组 与 `{slots,codes}`），用 `slotListOf()` 统一；`hhmm()` 只吃纯时刻，早期被喂 `new Date().toISOString()` 截出 `"2026-"` 污染落库，现改由 `dtOf()/timeOf()/hrsDiff()` 三个助手统一处理「纯时刻补当天、日期补 00:00、跨天按 Date.parse 算小时」。
+- **催办仍是幂等扫描接口**：系统内没有常驻调度，`POST /ms/rounds/:rid/reminders/scan` 由页面按钮或外部 cron 调用，`(scene, biz_id, member_id, node)` 唯一键去重，二次扫描只增 `duplicated`。场景码与节点参数的校验必须早于「不在催办窗口」的早退，否则非法入参会被早退吞掉、看起来像成功。
+- **权限面本批实际用到 10 个点**：联赛域 `ms:read`（18 处守卫）/ `ms:manage`（14）/ `ms:result`（6），治理域 `camp:read`（21）/ `camp:fee`（9）/ `camp:update`（9）/ `camp:roster`（7）/ `camp:ops`（3）/ `camp:signup`（3）/ `camp:notice`（1）。`auth.js` 的角色矩阵里 **`camp:update` 与 `camp:notice` 只通过 `camp:*` 通配授给 coach / president / super_admin**——即导师排班、每日一报、通知发布这三类写操作目前刻意只对教练与主席开放，部长（director）能排班以外的费用与后勤，副会长能名单与费用但不能改排班；这是有意的收敛而非遗漏（全仓权限点实测 61 个、角色 8 个）。
+- **`observer` 只有 `ms:read`**，却能从侧栏进入本页（菜单条件是 `ms:read OR camp:read`）。前端必须在「无营期权限」下也能渲染：顶部栏不打 `/camps`，只读联赛的 10 个页签保留，8 个营期治理页签整体隐藏，总览屏的营期待办卡片显示「当前身份没有营期数据权限」而不是抛 403（见 11.21 第 4 条）。
+
+**本期暂缓（讨论区提到但按共识不做）**：跨平台自动抓榜与实时状态轮询（33/50 楼，改为 CSV 导入 + 批次回滚）、跨校同题对比排行（25/37 楼，缺全站数据口径）、集训直播与 GIF 打卡（9/12 楼，只保留签到与日报）、自动组队算法（24 楼，沿用 4.6 节已有的互补度推荐，不在本域重复实现）、在线支付与自动退费（28/7 楼，只登记台账）、家长端小程序与短信推送（3/41 楼，站内信 + 导出为准）、AI 生成训练总结（13/25 楼，日报只汇总真实统计）。
+
 ---
 
 ## 5. 接口约定
@@ -409,6 +453,41 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 
 > 越权类另有两个非本段码：明文导出未带 `ct:export` 返回 HTTP 403 + **403**；`ct:form` / `ct:trip` 等权限不足走统一的 **403**。
 
+### 暑假集训治理域业务错误码（40233~40290，主题讨论 7 新增）
+
+接主题 6 的 40232 继续排，**不与集训域（40120~40169）、赛事治理域（40170~40207）、非 XCPC 域（40208~40232）复用**。`msleague.js` + `campops.js` 实测共 **51 个码**，40241、40248、40257、40258、40260、40261、40280 为预留空号。同类约束合并到同一个码：「必须写原因 / 必须写说明」统一走 **40274**，「导出或列表没有可处理记录」统一走 **40289**，避免一个业务动作开一个码导致语义散落。
+
+| 码 | 含义 | 码 | 含义 |
+| --- | --- | --- | --- |
+| 40233 | 同名同年的联赛系列已存在（`uq_msname`） | 40234 | 系列 / 场次下仍有成绩记录，删除需 `force=1`（msg 带场次与成绩数） |
+| 40235 | 赛程时段与同营其它场次撞车，`detail` 回冲突明细，`accept_conflict=1` 放行 | 40236 | 场次状态机不允许跨级跳跃（必须 `unopened→running→finished→imported→archived`） |
+| 40237 | 报名截止晚于开赛日期（含 `PATCH` 回改） | 40238 | 账号绑定 handle 格式非法（逐行报错，不整批失败） |
+| 40239 | 导入内容为空或只有表头 | 40240 | 未匹配行超 `fail_limit`，整批回滚（提示先去「账号绑定」补 handle） |
+| 40242 | 只能更新自己的补题记录（非 `ms:manage` 越权） | 40243 | 同场次同级复盘已存在，改走 `PATCH` 或传 `overwrite=1` |
+| 40244 | 本场成绩已确认锁定，再录入需 `force=1`（防覆盖已公示榜单） | 40245 | 本场没有逐题明细，无法分析 / 无法生成补题清单 |
+| 40246 | 日期字段不是真实日期（如 `2026-13-45`，msg 点名字段与收到的值） | 40247 | 该场次未归属营期，无法按名单生成报名 |
+| 40249 | 该导入批次已回滚过，无需重复操作 | 40250 | 营期还没有可用名单（先完成公示并锁定） |
+| 40251 | 成绩录入逐行失败（`detail` 带行号与原因） | 40252 | 「已核验」需由教练或部长操作 |
+| 40253 | 个人复盘会员非法（显式传 0 / 空 / 不存在的 `member_id`） | 40254 | 该场次未设置报名截止时间，无法按截止日催办 |
+| 40255 | 催办节点 `nodes` 非法（须为非负整数数组） | 40256 | 账号绑定 `rows` 为空 |
+| 40259 | 已归档的系列不可编辑，需 `force=1` | 40262 | 报名被限制名单拦截（msg 带会员名与 `blacklist_source`） |
+| 40263 | 重开已锁定轮次会让在途审批单失效，需 `force=1` 并写 `note` | 40264 | 公示未满 `public_days` 天，提前结束需 `force=1` 并写 `note` |
+| 40265 | 营期没有审批通过的报名，无法发起名单公示 | 40266 | 已锁定名单不能直接删除，请提交变更审批单 |
+| 40267 | 该会员已有同类型待审批变更单，请勿重复提交 | 40268 | 第二签需主席 / 副会长 / 教练权限（`camp:roster`） |
+| 40269 | 该会员不在当前名单内，无需移出 | 40270 | 除名必须附谈话记录（`talk_note`） |
+| 40271 | 候补补录需指定补入的人（`replaced_by`） | 40272 | 收费项目「同名称」在本营已存在，请直接修改 |
+| 40273 | 费用标准金额必须是非负数字 | 40274 | 金额或减免缺少说明：差额未附 `note/reason`、减免未写原因、缴费整批失败 |
+| 40275 | 未上传家长知情同意书（`consent_ref`）不能申请留校 | 40276 | 监护人手机号格式不正确（需 11 位有效号码） |
+| 40277 | 同一起始日期的留校申请已存在（msg 带回原状态） | 40278 | 当前账号未绑定会员，无法提交留校申请 |
+| 40279 | 同一外出时间已登记，请勿重复提交 | 40281 | 该限制已解除，无需重复操作 |
+| 40282 | 「限制报名」级别需 `camp:ops`，请先以 `warn` 记录 | 40283 | 排班日期格式应为 YYYY-MM-DD |
+| 40284 | 缺少必填字段：`staff_member_id`（或改传 `slot_id` 由排班带出导师） | 40285 | 入营测试录入失败（成绩须 0-100，逐行报错） |
+| 40286 | 每组人数需在 2-6 之间 | 40287 | 本营已生成分组，重新生成会解散原组，需 `force=1` |
+| 40288 | 该日日报已生成 / 已发布，重复操作需 `force=1`（msg 区分草稿与已发布） | 40289 | 没有符合条件的记录可导出（费用台账与留校导出共用） |
+| 40290 | 日报日期格式应为 YYYY-MM-DD | | |
+
+> 越权类仍走统一的 HTTP 403 + **403**（如 `ms:manage` / `camp:update` / `camp:notice` 不足）；参数缺失走 **40001**，字典码非法走 `dict.validate` 的统一码。
+
 ---
 
 ## 6. 核心业务规则（可答辩口径）
@@ -475,19 +554,20 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 
 ## 7. 测试
 
-- **冒烟测试** `npm run smoke`：**780 项通过 / 0 项失败**（主题 2 交付时 215 项 → 训练治理 353 项 → 集训治理 503 项 → 校赛治理 564 项 → 复检批次 +106 项至 **670** → 本批 +110 项至 **780**，完整分段与逐条结果见第 11 节测试记录）。用独立库 `data/smoke.db`（`spawnSync` 重新 seed），断言覆盖：登录与越权、入会 8 节点全流程、状态机回跳、脱敏、题库审核、题单下发与进度、打卡与成绩导入、集训报名冲突与结营、组队校验与推荐采纳、赛事报名审批与成绩归档、报销四段流转、画像重算与推题、考核算分公示应用、综测奖惩归档、报表 9 模板与 CSV、通知触达与回执、审计时间线、未知接口 404 中文提示；第 [46] 段 64 项逐项覆盖 11 项赛事治理的「正向流程 / 口径 / 幂等 / 参数校验 / 权限」五类断言；**第 [47] 段（v1.4.1 复检批次新增）把「从零建一场校赛 → 报名 → 命题 → 锁卷 → 排班 → 成绩 → 评奖 → 公示异议 → 证书 → 模板复用 → 工单 → 签到 → 滚榜 → 查重 → 通知 → 总览 → 审计回放 → 越权收口」整条业务链固化成回归**，其中 [47] 段代码含 103 处断言调用。**第 [48] 段（本批新增）109 项断言（全量 670 → 780 的另一项增量来自 [3] 段把「报名必须指定队伍或个人」改写为两条更准的断言），按 ①~⑩ 逐个覆盖「字段模板非法 key/缺 options、表单校验与脱敏、名额满转候补与位次、三种释放动作的递补、重提次数与越权、导出三种模板与明文权限、组别统计与团体分重算幂等、行程安全前置与审批流转、材料去重与已核验禁删、缴费差额说明、催办窗口与去重、履历聚合」，并含两条反证断言：列表与详情响应里不得出现完整证件号/手机号、非本人不能撤回他人报名。**
+- **冒烟测试** `npm run smoke`：**1040 项通过 / 0 项失败**（主题 2 交付时 215 项 → 训练治理 353 项 → 集训治理 503 项 → 校赛治理 564 项 → 复检批次 +106 项至 **670** → 非 XCPC 批次 +110 项至 **780** → 主题 7 批次扩至 **[49] msleague 联赛域 + [50] campops 治理域**两段，本机接手首跑 **867 通过 / 9 失败并在末尾崩溃**，修完 9 项后 1030 项，再补催办接口与 10 项断言至 **1040 项全绿**，完整分段与逐条结果见第 11 节测试记录）。用独立库 `data/smoke.db`（`spawnSync` 重新 seed），断言覆盖：登录与越权、入会 8 节点全流程、状态机回跳、脱敏、题库审核、题单下发与进度、打卡与成绩导入、集训报名冲突与结营、组队校验与推荐采纳、赛事报名审批与成绩归档、报销四段流转、画像重算与推题、考核算分公示应用、综测奖惩归档、报表 9 模板与 CSV、通知触达与回执、审计时间线、未知接口 404 中文提示；第 [46] 段 64 项逐项覆盖 11 项赛事治理的「正向流程 / 口径 / 幂等 / 参数校验 / 权限」五类断言；**第 [47] 段（v1.4.1 复检批次新增）把「从零建一场校赛 → 报名 → 命题 → 锁卷 → 排班 → 成绩 → 评奖 → 公示异议 → 证书 → 模板复用 → 工单 → 签到 → 滚榜 → 查重 → 通知 → 总览 → 审计回放 → 越权收口」整条业务链固化成回归**，其中 [47] 段代码含 103 处断言调用。**第 [48] 段（主题 6 批次）109 项断言（全量 670 → 780 的另一项增量来自 [3] 段把「报名必须指定队伍或个人」改写为两条更准的断言），按 ①~⑩ 逐个覆盖「字段模板非法 key/缺 options、表单校验与脱敏、名额满转候补与位次、三种释放动作的递补、重提次数与越权、导出三种模板与明文权限、组别统计与团体分重算幂等、行程安全前置与审批流转、材料去重与已核验禁删、缴费差额说明、催办窗口与去重、履历聚合」，并含两条反证断言：列表与详情响应里不得出现完整证件号/手机号、非本人不能撤回他人报名。**
+- **主题 7 批次断言（第 [49] 段联赛域 / 第 [50] 段治理域）**：联赛侧覆盖「系列唯一性与归档、场次状态机与撞车、账号缺口与批量绑定、名单来源与报名一致性、成绩双模式与批次回滚、逐题明细与分析、补题生成/流转/逾期/同步错题本、三级复盘归属与越权、治理台 10 项与看板趋势、催办幂等扫描」；治理侧覆盖「公示天数与锁定轮次、变更双签与名单落地、缺勤窗口可复核与淘汰除名谈话、费用标准/登记/对账/催办/导出口径、留校材料与手机号校验、外出登记与销假逾期、黑名单分级与解除、排班重叠与指导记录带出导师、入营测试与分组预览/应用、每日一报生成与发布」。其中 9 项是修断言口径、8 项是修真实缺陷（详见 11.20 台账）。
 - **端到端全链路复检脚本**（工作区 `%TEMP%\ctchain.js`，不入库）：隔离库 + 独立端口 5196，15 分节 **128 项断言全绿**，本批 9 类缺陷全部由它抓出；结果与判定标准见 11.10~11.12。
 - **接口形状探针** `test/probe.js` / `probe2.js`：把 130+ 个 GET 的真实返回写进 `data/probe*.txt`，前端按文件写渲染，避免字段猜错。
-- **接口清单** `node test/dump-routes.js`：不启服务，直接遍历 Express 路由树生成 `data/routes.txt`（当前 **450 条**，按路径排序；本批 +33 条全部来自 `contestnxc.js`，其中 `/contests/:id/...` 前缀 18 条、`/contest-form-fields|contest-registrations|contest-team-scores|contest-trips|contest-docs` 子资源 13 条、`/my/registrations` 与 `/members/:id/contests` 2 条；模块数由 23 → **24**），README 的接口统计以此为准，改完接口重跑一次即可对账。
-- **DDL 一致性自检**：`node test/mysql-ddl.js` 末尾打印 `CREATE TABLE / AUTO_INCREMENT / TEXT DEFAULT / UNIQUE / PRIMARY KEY / 表达式索引 / 括号不配对索引语句` 计数，`TEXT DEFAULT` 必须为 0（MySQL 不允许 TEXT 带默认值），`括号不配对索引语句` 必须为 0。当前基线（含迁移 007）：**95** 个 CREATE TABLE、TEXT DEFAULT 0、UNIQUE **35**、PRIMARY KEY **96**、索引 **55** 条（含 **2** 条表达式索引）。v1.4.1 修掉了生成器按第一个右括号截断的缺陷——`uq_ctrole` 含 `IFNULL(...)` 时会被切坏成非法 SQL（见 12.3 派生工具行）；本批 `uq_cttscore` 同样含 `IFNULL`，走的是修好后的分支，自检行「括号不配对索引语句 0」即为通过。
-- **接口形状探针** `test/shape.js`（工作区）：直连 5178 真服务，按 coach / member 两种身份打印 23 个集训 GET 的真实返回结构，前端对接照此写，避免字段猜错。
+- **接口清单** `node test/dump-routes.js`：不启服务，直接遍历 Express 路由树生成 `data/routes.txt`（当前 **555 条**：GET 227 / POST 246 / PATCH 48 / DELETE 32 / PUT 2；模块数 **26**；本批 +105 条，其中 `/api/ms/*` **48** 条、`/api/camps|camp-*` 治理相关 **129** 条），README 的接口统计以此为准，改完接口重跑一次即可对账。
+- **DDL 一致性自检**：`node test/mysql-ddl.js` 末尾打印 `CREATE TABLE / AUTO_INCREMENT / TEXT DEFAULT / UNIQUE / PRIMARY KEY / 表达式索引 / 括号不配对索引语句` 计数，`TEXT DEFAULT` 必须为 0（MySQL 不允许 TEXT 带默认值），`括号不配对索引语句` 必须为 0。当前基线（迁移 001~008 全量应用后的 `data/icpc.db`）：**117** 张表、**2033** 个列定义、TEXT DEFAULT 0、UNIQUE **53**、PRIMARY KEY **118**、索引 **96** 条（含 **5** 条表达式索引）、括号不配对 0。v1.4.1 修掉了生成器按第一个右括号截断的缺陷——`uq_ctrole` 含 `IFNULL(...)` 时会被切坏成非法 SQL（见 12.3 派生工具行）；本批又修掉一个**静默丢列**缺陷：建表语句里的行尾 `--` 注释会连同下一列开头被切成同一段，导致列名正则匹配失败、整列被丢弃（`ms_series` 17 列只吐出 5 列，且旧文件停在 95 张表），修法见 11.20 缺陷 D-9。
+- **前端渲染验收** `node test/uismoke.js all`：零依赖 DOM 垫片（本文件内实现 `document / Element / fetch / sessionStorage`，不引第三方库）起真实 Express 服务，按 coach / vice_president / director / member / observer 五个身份逐个渲染 `#/summergov` 的 18 个页签，断言「页签数量与权限矩阵一致、每个页签无接口/字段错误、写按钮按接口 `requirePerm` 口径显隐、全程无未捕获异常」，实测 **5 身份 121 项全绿**（详见 11.21）。
 - **冒烟结果的完整记录（分段计数、缺陷台账、浏览器验收）已单独成节，见第 11 节。**
 
 ---
 
 ## 8. 前端（`../frontend`）
 
-零构建（原生 ES Module + 手写组件），10 个视图文件共 33 个页面；本轮新增 `views/nxcgov.js`（**599 行**）提供 `#/nxcgov` 非 XCPC 报名治理台：顶部赛事选择器（默认落在蓝桥/码蹄/天梯/百度之星里报名最多的那一场，选择记在 sessionStorage）+ **10 个页签**，与 4.9 节的 ①~⑩ 一一对应（① 治理总览为聚合屏，可一键跳页签）；右侧「报名配置」按钮直接把 `reg_mode / division_config / team_quota / min·max_members / allow_waitlist / need_trip_approve / remind_days / official_url` 八个配置项做成一个表单（对应「新增比赛只改配置不改代码」的讨论区共识）；③ 页签是状态机主界面，按当前身份在「管理视角（通过 / 驳回 / 取消资格 / 特批转正）」与「会员视角（改完重提 / 撤回）」之间切换按钮组，报名表弹窗用字段模板的中文显示名回显并显示脱敏值，「流水」弹窗出 `ct_reg_history` 全量留痕；⑦ 页签所有写操作按钮按 `ct:trip` 显隐，⑥ 页签的明文导出按 `ct:export` 显隐并二次确认。菜单挂在「赛事」组（与「组队管理 / 竞赛与报名 / 报销台账 / 赛事治理台」并列），按 `ct:read` 显隐。上一轮新增 `views/contestgov.js`（约 780 行）提供 `#/contestgov` 赛事治理台：顶部赛事选择器（默认落在「校赛且已有成绩」的赛事，选择记在 sessionStorage）+ **13 个页签**（① 赛务总览、② 通知与回执、③ 命题与评审、④ 角色排班、⑤ 奖项评定、⑥ 公示与异议、⑦ 证书与核验、⑧ 赛事模板、⑨ 赛中工单、⑩ 现场签到、⑪ 滚榜、⑫ 查重、**⑬ 我的赛事**），①~⑫ 与 4.8 节 11 项功能一一对应（总览单列，便于一屏看完成度并跳转），**⑬ 是学员视角页签：只用会员自身权限可调的接口，一屏给出待回执通知数、我的值班岗位、我的签到状态，并在公示开放时出现「提出异议」**。菜单挂在「赛事」组，按 `ct:read` 显隐；写按钮按 `ct:notice / ct:propose / ct:role / ct:award / ct:publicity / ct:cert / ct:template / ct:issue / ct:checkin / ct:board / ct:sim` 分别控制，做到「菜单—按钮—接口」三层一致。本次新增 `views/campgov.js`（1288 行）提供两个页面：`#/campgov` 集训治理台（教练/会长视角，15 个页签与 4.7 节的 15 项功能一一对应，顶部营期选择器默认落在「已排课且有报名」的营期，选择记在 sessionStorage）与 `#/mycamp` 我的集训（学员视角：我的报名含候补位次与拒绝原因、公告回执确认、我的营内数据，每个营期可开详情弹窗完成打卡 / 写小结 / 请假 / 报备 / 课程反馈 / 补全应急信息 / 看本营资料）。入口除了菜单，还在 `#/camps` 的营期卡片上加了「集训治理台」按钮（写入当前营期后跳转）。上一轮新增 `views/trngov.js`（约 600 行）提供两个页面：`#/trngov` 训练治理台（教练/会长视角，8 个页签对应 ①②③④⑥⑦⑧⑨）与 `#/mygrowth` 我的训练成长（会员视角，5 个页签：预警 / 周规划 / 复盘 / 补卡 / 任务）。另外在既有页面就地补了入口：`#/training` 加阶段筛选 + 从模板生成 + 定时下发 + 存为模板 + 扫描待下发；`#/checkin` 加时长/题数/问题列与「申请补卡」「补卡审批台」；`#/teams` 行操作加「合练看板」（功能⑪，含队内分工改签）；`#/assessment` 顶部加「观察期成员转正看板」（功能⑫）。菜单在「训练与集训」组，按 `trn:read` 显隐。
+零构建（原生 ES Module + 手写组件），11 个视图文件共 34 个页面；本批新增 `views/summergov.js`（**1636 行**）提供 `#/summergov` 暑假集训治理台：顶部「营期 → 联赛系列 → 当前场次」三级选择器（默认落在有场次的暑假营、并优先选已出成绩的场次，三级选择全部记在 sessionStorage）+ **18 个页签**，与 4.10 节 ①~㉑ 一一对应（① 治理总览同时出 `GET /ms/summary` 10 项与 `GET /camps/:id/ops-summary` 15 项两套三档待办清单，可一键跳页签）；页签级权限显隐只有两处——⑩ 看板趋势需 `ms:read`、⑬ 费用台账需 `camp:read + camp:fee`；按钮级显隐一律对齐后端接口的 `requirePerm`，例如「报名截止催办」跟 `ms:manage`、「新增排班」跟 `camp:update`（不是 `camp:ops`）、「登记外出」跟 `camp:signup`（会员自助，与后端同口径），**不自己发明权限门槛**；删除类请求需要带 body（`force` / `reason`）时统一走 `api.req('DELETE', path, body)`，因为 `api.del()` 不发 body。菜单挂在「训练与集训」组 `#/campgov` 之后，按 `ms:read OR camp:read` 显隐。本批同时修掉一个前端可见的后端缺陷：`src/app.js` 的 `mountPrefix` 未先还原 Express 的 `\/` 转义就截断可选段，导致 `/api/meta/routes` 吐出的挂载前缀是脏值（实测锚定 `^/api/ms/` 命中 0 条、宽松 `/ms/` 命中 47 条），修完还须去掉尾部斜杠，否则拼出 `/api//ms/...`。上一批新增 `views/nxcgov.js`（**599 行**）提供 `#/nxcgov` 非 XCPC 报名治理台：顶部赛事选择器（默认落在蓝桥/码蹄/天梯/百度之星里报名最多的那一场，选择记在 sessionStorage）+ **10 个页签**，与 4.9 节的 ①~⑩ 一一对应（① 治理总览为聚合屏，可一键跳页签）；右侧「报名配置」按钮直接把 `reg_mode / division_config / team_quota / min·max_members / allow_waitlist / need_trip_approve / remind_days / official_url` 八个配置项做成一个表单（对应「新增比赛只改配置不改代码」的讨论区共识）；③ 页签是状态机主界面，按当前身份在「管理视角（通过 / 驳回 / 取消资格 / 特批转正）」与「会员视角（改完重提 / 撤回）」之间切换按钮组，报名表弹窗用字段模板的中文显示名回显并显示脱敏值，「流水」弹窗出 `ct_reg_history` 全量留痕；⑦ 页签所有写操作按钮按 `ct:trip` 显隐，⑥ 页签的明文导出按 `ct:export` 显隐并二次确认。菜单挂在「赛事」组（与「组队管理 / 竞赛与报名 / 报销台账 / 赛事治理台」并列），按 `ct:read` 显隐。上一轮新增 `views/contestgov.js`（约 780 行）提供 `#/contestgov` 赛事治理台：顶部赛事选择器（默认落在「校赛且已有成绩」的赛事，选择记在 sessionStorage）+ **13 个页签**（① 赛务总览、② 通知与回执、③ 命题与评审、④ 角色排班、⑤ 奖项评定、⑥ 公示与异议、⑦ 证书与核验、⑧ 赛事模板、⑨ 赛中工单、⑩ 现场签到、⑪ 滚榜、⑫ 查重、**⑬ 我的赛事**），①~⑫ 与 4.8 节 11 项功能一一对应（总览单列，便于一屏看完成度并跳转），**⑬ 是学员视角页签：只用会员自身权限可调的接口，一屏给出待回执通知数、我的值班岗位、我的签到状态，并在公示开放时出现「提出异议」**。菜单挂在「赛事」组，按 `ct:read` 显隐；写按钮按 `ct:notice / ct:propose / ct:role / ct:award / ct:publicity / ct:cert / ct:template / ct:issue / ct:checkin / ct:board / ct:sim` 分别控制，做到「菜单—按钮—接口」三层一致。本次新增 `views/campgov.js`（1288 行）提供两个页面：`#/campgov` 集训治理台（教练/会长视角，15 个页签与 4.7 节的 15 项功能一一对应，顶部营期选择器默认落在「已排课且有报名」的营期，选择记在 sessionStorage）与 `#/mycamp` 我的集训（学员视角：我的报名含候补位次与拒绝原因、公告回执确认、我的营内数据，每个营期可开详情弹窗完成打卡 / 写小结 / 请假 / 报备 / 课程反馈 / 补全应急信息 / 看本营资料）。入口除了菜单，还在 `#/camps` 的营期卡片上加了「集训治理台」按钮（写入当前营期后跳转）。上一轮新增 `views/trngov.js`（约 600 行）提供两个页面：`#/trngov` 训练治理台（教练/会长视角，8 个页签对应 ①②③④⑥⑦⑧⑨）与 `#/mygrowth` 我的训练成长（会员视角，5 个页签：预警 / 周规划 / 复盘 / 补卡 / 任务）。另外在既有页面就地补了入口：`#/training` 加阶段筛选 + 从模板生成 + 定时下发 + 存为模板 + 扫描待下发；`#/checkin` 加时长/题数/问题列与「申请补卡」「补卡审批台」；`#/teams` 行操作加「合练看板」（功能⑪，含队内分工改签）；`#/assessment` 顶部加「观察期成员转正看板」（功能⑫）。菜单在「训练与集训」组，按 `trn:read` 显隐。
 
 **v1.4.1 前端复检改动（三处）**：
 
@@ -495,7 +575,7 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 - **赛事台三处「手填会员 ID」改为下拉**：新增 `memberOpts()`（缓存 `GET /members?status=active&size=300`，label 形如「王五（MEM0003）」）用在命题人登记、角色排班、人工补签三个表单；补签顺带补 `station`（岗位）字段，与后端回包一致。
 - **排班「时段」由文本框改字典下拉**（`ct_role_slot`，回显 `slotLabel` 中文）；赛题页签加「整卷封存 / 整卷解密」两个按权限显隐的按钮，「题面」列按后端脱敏结果显示 `🔒 保密中` 或文档链接；签到页签统计卡加「非报名到场」。
 
-零构建：`index.html` + `css/app.css` + `js/{api,ui,main}.js` + `js/views/{core,people,content,events,intel,library,trngov,campgov,contestgov,nxcgov}.js`，共 33 个页面路由。`nxcgov.js` 是本轮新增的非 XCPC 报名治理视图；`contestgov.js` 是上一轮的赛事治理视图；`library.js` 是主题 2 的题库治理视图集（错题本 `#/wrongbook`、收藏题单 `#/favorites`、难度校准 `#/calibrate`、模拟赛套题 `#/mockpapers`、纠错工单 `#/feedback`）；知识点治理（启用停用 / 别名 / 合并拆分 / 前置依赖 / 学习路径）与题目治理（版本回滚 / 测试用例 / 收藏 / 纠错 / 常用检索）分别挂在 `#/knowledge`、`#/problems` 的详情面板里，不额外占菜单位。
+零构建：`index.html` + `css/app.css` + `js/{api,ui,main}.js` + `js/views/{core,people,content,events,intel,library,trngov,campgov,contestgov,nxcgov,summergov}.js`，共 **34 个页面路由**。`summergov.js` 是本轮新增的暑假集训治理视图（18 页签）；`nxcgov.js` 是上一轮的非 XCPC 报名治理视图；`contestgov.js` 是更早的赛事治理视图；`library.js` 是主题 2 的题库治理视图集（错题本 `#/wrongbook`、收藏题单 `#/favorites`、难度校准 `#/calibrate`、模拟赛套题 `#/mockpapers`、纠错工单 `#/feedback`）；知识点治理（启用停用 / 别名 / 合并拆分 / 前置依赖 / 学习路径）与题目治理（版本回滚 / 测试用例 / 收藏 / 纠错 / 常用检索）分别挂在 `#/knowledge`、`#/problems` 的详情面板里，不额外占菜单位。
 
 - `api.js`：统一拆 `{code,msg,data}`，401 自动清 token 回登录页；`can(perm)` / `isAllScope()` / `dictLabel()`。
 - `ui.js`：`listView(cfg)` 是全站主力装配器（搜索 + 筛选 + 列定义 + 行操作 + 新建表单 + 详情 + 分页），60% 页面靠配置生成；图表为手写 SVG（雷达/折线/条形）。
@@ -505,9 +585,9 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 
 ## 9. 一期边界（严格对齐讨论区共识）
 
-**已实现**：会员档案（只读聚合定位）、招新流程、异动与申诉、组织架构换届、电子会员证、消息通知中心、操作日志审计、知识点题库与审核、训练任务与打卡成绩、寒暑假集训、组队、竞赛报名与成绩归档、报销台账、能力画像与个性化推题、考核与综测、固定模板报表导出；主题讨论 2 的 P0/P1 十条——难度校准、版本管理回滚、错题本、收藏题单、知识点停用与合并拆分、前置依赖与学习路径、测试用例管理、组卷与模拟赛封榜、题目纠错工单、常用检索方案；主题讨论 3 的 12 项——训练阶段管理与小结、落后预警（规则/扫描/台账/汇总）、补卡申请与审批、训练复盘与教练点评、任务模板复用与定时下发、个人训练周规划与达成率、训练梯队与定向下发、训练资源库、训练积分权重排行、训练时长与内容统计、队伍合练看板与队内分工、观察期成员按训练表现转正；主题讨论 4 的 15 项——集训模拟赛打包与营内总榜、考勤按营归集（每日多时段 + 签到码 + 点名册 + 批量补记）、请假与销假审批、定向公告与已读回执、学员集训状态看板与风险名单、课表版本留痕与模板复用、每日训练小结、紧急联系人与安全报备处置、报名候补队列与拒绝原因、集训积分结算与奖惩联动、物资领用台账、资料课件按课次归档、讲师与课程反馈、集训报表导出、住宿登记与花名册；主题讨论 5 的 11 项——赛事定向通知与回执、命题→评审→封存→解密→回流题库、赛事角色排班、奖项比例规则与成绩回写、公示与异议期、获奖证书与在线核验、赛事模板复用、赛中异常工单、现场签到与签到码、滚榜数据、查重结果导入（详见 4.8 节，同样全部有表、有接口、有页面、有校验）；主题讨论 6 的 10 项——报名表字段模板化（配置化通用报名）、报名状态机与修改留痕、名额候补与自动递补、组别赛道与团体总分、官方格式名单导出、外出参赛与差旅安全登记、参赛材料归档、个人参赛履历聚合、缴费对账台账、报名节点催办（详见 4.9 节）。
+**已实现**：会员档案（只读聚合定位）、招新流程、异动与申诉、组织架构换届、电子会员证、消息通知中心、操作日志审计、知识点题库与审核、训练任务与打卡成绩、寒暑假集训、组队、竞赛报名与成绩归档、报销台账、能力画像与个性化推题、考核与综测、固定模板报表导出；主题讨论 2 的 P0/P1 十条——难度校准、版本管理回滚、错题本、收藏题单、知识点停用与合并拆分、前置依赖与学习路径、测试用例管理、组卷与模拟赛封榜、题目纠错工单、常用检索方案；主题讨论 3 的 12 项——训练阶段管理与小结、落后预警（规则/扫描/台账/汇总）、补卡申请与审批、训练复盘与教练点评、任务模板复用与定时下发、个人训练周规划与达成率、训练梯队与定向下发、训练资源库、训练积分权重排行、训练时长与内容统计、队伍合练看板与队内分工、观察期成员按训练表现转正；主题讨论 4 的 15 项——集训模拟赛打包与营内总榜、考勤按营归集（每日多时段 + 签到码 + 点名册 + 批量补记）、请假与销假审批、定向公告与已读回执、学员集训状态看板与风险名单、课表版本留痕与模板复用、每日训练小结、紧急联系人与安全报备处置、报名候补队列与拒绝原因、集训积分结算与奖惩联动、物资领用台账、资料课件按课次归档、讲师与课程反馈、集训报表导出、住宿登记与花名册；主题讨论 5 的 11 项——赛事定向通知与回执、命题→评审→封存→解密→回流题库、赛事角色排班、奖项比例规则与成绩回写、公示与异议期、获奖证书与在线核验、赛事模板复用、赛中异常工单、现场签到与签到码、滚榜数据、查重结果导入（详见 4.8 节，同样全部有表、有接口、有页面、有校验）；主题讨论 6 的 10 项——报名表字段模板化（配置化通用报名）、报名状态机与修改留痕、名额候补与自动递补、组别赛道与团体总分、官方格式名单导出、外出参赛与差旅安全登记、参赛材料归档、个人参赛履历聚合、缴费对账台账、报名节点催办（详见 4.9 节）；主题讨论 7 的 21 项——多校联赛系列与场次、赛程日历与冲突校验、报名截止与催办扫描、OJ 账号绑定与缺口清单、场次报名与名单一致性、成绩双模式录入、导入批次与整批回滚、逐题明细与本场分析、补题闭环（生成/流转/逾期/同步错题本/完成率与排行榜）、三级赛后复盘、名单公示与锁定、锁定后变更双签、营内淘汰与候补补录、集训费用台账、留校申请与材料管理、离营外出登记与归寝闭环、黑名单与报名限制、导师排班与指导记录、入营测试成绩、组队规则配置与真实预览、集训每日一报（详见 4.10 节，21 项均已按「有表、有接口、有页签、有校验、有断言」五方核对，逐条闭环 0 差集）。
 
-**暂缓（本期不做，已留接口位）**：外部 OJ 自动同步成绩（受目标站反爬与账号合规限制，一期用 `trn_score.source=csv/manual` 手工导入，字段已给二期留位）、AI 自动生成训练方案与题单（先用「模板复用 + 阶段目标」顶）、在线自研判题引擎（`qb_testcase` 已存好用例结构）、训练社交 PK 榜与点赞（讨论区判定偏社交，不属训练管理主线）、BI 可视化大屏、教务系统直连综测、短信/邮件网关、外部 OJ 题目爬取（39/47 楼呼声高，但受目标站反爬与账号合规限制，只保留 `qb_problem.judge_link` 外链与题号映射）、在线判题引擎（13/47，`qb_testcase` 已把用例结构存好，二期接沙箱只做执行不改表）、AI 自动出题（5/47）、知识点关系可视化大屏（11/47，先用学习路径表格顶）、人脸识别签到与 GPS 定位打卡（集训改为服务端下发限时签到码 + 点名册手工补记，见 4.7 节）、电子签章、自动除名、校友档案系统、集训费用与食宿结算、物资进销存（只做领用台账）、集训心理量表（只留文本备注）、按成绩自动排房（住宿仅登记不自动分配）、跨营期成绩合并报表；**赛事侧另暂缓**：座位自动分配（讨论区第 33 楼建议人工排）、滚榜大屏推流与实时动画、自研查重算法（只接 MOSS 等外部结果）、自研在线评测机、赛事直播、跨校联赛编排、按成绩自动生成省赛名额、证书实体打印；**非 XCPC 报名侧另暂缓**：外部赛事官网自动报名与爬虫（只登记 `official_url` 并跳转，官网有账号与验证码，代提交有合规风险）、在线支付与自动退费（只做缴费状态登记与对账）、车辆调度与自动订票（只做行程登记与审批）、参赛经验分享社区（沿用 4.8 节 `/contests/experience` 只读归档）、官网成绩自动同步（成绩仍走 `ct_result.source=import` 批量录入）、智能匹配队友（沿用 4.6 节互补度推荐）、AI 生成赛事报告。
+**暂缓（本期不做，已留接口位）**：外部 OJ 自动同步成绩（受目标站反爬与账号合规限制，一期用 `trn_score.source=csv/manual` 手工导入，字段已给二期留位）、AI 自动生成训练方案与题单（先用「模板复用 + 阶段目标」顶）、在线自研判题引擎（`qb_testcase` 已存好用例结构）、训练社交 PK 榜与点赞（讨论区判定偏社交，不属训练管理主线）、BI 可视化大屏、教务系统直连综测、短信/邮件网关、外部 OJ 题目爬取（39/47 楼呼声高，但受目标站反爬与账号合规限制，只保留 `qb_problem.judge_link` 外链与题号映射）、在线判题引擎（13/47，`qb_testcase` 已把用例结构存好，二期接沙箱只做执行不改表）、AI 自动出题（5/47）、知识点关系可视化大屏（11/47，先用学习路径表格顶）、人脸识别签到与 GPS 定位打卡（集训改为服务端下发限时签到码 + 点名册手工补记，见 4.7 节）、电子签章、自动除名、校友档案系统、集训费用与食宿结算、物资进销存（只做领用台账）、集训心理量表（只留文本备注）、按成绩自动排房（住宿仅登记不自动分配）、跨营期成绩合并报表；**赛事侧另暂缓**：座位自动分配（讨论区第 33 楼建议人工排）、滚榜大屏推流与实时动画、自研查重算法（只接 MOSS 等外部结果）、自研在线评测机、赛事直播、跨校联赛编排、按成绩自动生成省赛名额、证书实体打印；**非 XCPC 报名侧另暂缓**：外部赛事官网自动报名与爬虫（只登记 `official_url` 并跳转，官网有账号与验证码，代提交有合规风险）、在线支付与自动退费（只做缴费状态登记与对账）、车辆调度与自动订票（只做行程登记与审批）、参赛经验分享社区（沿用 4.8 节 `/contests/experience` 只读归档）、官网成绩自动同步（成绩仍走 `ct_result.source=import` 批量录入）、智能匹配队友（沿用 4.6 节互补度推荐）、AI 生成赛事报告；**暑假集训侧另暂缓**：跨平台自动抓榜与 OJ 实时状态轮询（33/50 楼提出但同一批楼内即被否，改为「CSV 导入 + 批次回滚」，`ms_series.website` 只登记外链、后端不发起任何外呼）、跨校同题对比排行（缺全站数据口径，只做同系列内趋势）、集训直播与 GIF 打卡（只保留签到码与每日一报）、自动组队算法（沿用 4.6 节互补度推荐，本批只做 24 楼要的「规则配置 + 预览 + 应用」）、在线支付与自动退费（28/7 楼，只登记台账与票据导出）、家长端小程序与短信推送（3/41 楼，留校与外出只到站内信 + 可导出存档）、AI 生成训练总结（13/25 楼，日报只汇总真实统计，不做生成式文本）。以上口径同时写在 `msleague.js` / `campops.js` 的文件头注释里，与 `008_summer.sql` 的楼号标注同源。
 
 **剔除（讨论区判定不合理）**：实体会员证、竞赛目录 PDF 解析入库、协会内社交动态。
 
@@ -515,7 +595,7 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 
 ---
 
-## 10. 答辩演示脚本（约 10 分钟，共 42 步；第 32~37 步为赛事治理与复检批次新增，第 38~41 步为非 XCPC 报名批次新增）
+## 10. 答辩演示脚本（约 12 分钟，共 42 步；第 32~37 步为赛事治理与复检批次新增，第 38~41 步为暑假集训治理批次新增。非 XCPC 报名的演示动作不单列步骤，按 4.9 节功能表 + `#/nxcgov` 十个页签现场走）
 
 1. `#/dashboard` 工作台 → 说清在册 31 / 待办 17 / 考核均分 72.81 的真实数据来源。
 2. `#/applies` 招新流程 → 走一遍初审→笔试→面试→评定→公示→录取，指出 40024「未经部长复核不能直接审批」的守门逻辑。
@@ -554,7 +634,11 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 35. `#/contestgov`「⑦ 证书与核验」→ 12 张证书，复制 `CTC003-001` 或 `SMOKE0001` 到下方核验框，点「核验」返回「证书有效 / 铜奖 / 中南民族大学第 12 届 ACM 校赛 / 张三」；再撤销一张后重新核验显示已撤销。这一段用来回答「证书怎么防伪」——免登录核验 + 撤销即时生效，不做电子签章。
 36. `#/contestgov`「⑩ 现场签到」「⑪ 滚榜」「⑫ 查重」→ 签到页给应到 12 / 实到 12 / 出勤率 100% / **非报名到场**单列一卡（说明出勤率分母固定是报名人数，不会出现 >100% 的口径笑话）；人工补签改为下拉选人并带岗位；滚榜页已解锁 4/4 且状态「最终榜」；查重页 3 条（93% 认定 / 88% 待核查 / 62%），说明系统只导入外部工具结果、人工裁定，不自己跑查重算法。
 37. `#/contestgov`「**⑬ 我的赛事**」（换 `member` / 123456，显示名王五）→ 这一页专门回答「学员在哪用这些功能」：待办卡显示收到通知 2 条、我的岗位 2 个、当前「已签到（出勤）」；点「确认已读」把通知回执打上；值班岗位里对待确认项点「确认到岗」；公示开放时同一页会出现「提出异议」按钮。全程不需要任何管理权限，用 `vp`（副会长）登录则只能看到签到组/工单等分内事项，看不到评奖与命题按钮。
-38. 收尾说明数据合规：演示库与源码内所有姓名均为化名（张三/李四/王五…王老师），不含讨论区同学与老师的真实姓名；讨论区 5 的 11 项功能全部实现，其中 9 类复检缺陷已修并固化为冒烟 [47] 段（见 11.12）；暂缓项与理由写在 4.8 节和第 9 节；账号 7 个，密码见第 2 节。
+38. `#/summergov`「① 治理总览」→ 一屏给两套清单：联赛域 10 项（`GET /ms/summary`）与名单后勤域 15 项（`GET /camps/:id/ops-summary`），每项三档配色（已办 / 在办 / 待办）并带口径说明；顶部「营期 → 联赛系列 → 当前场次」三级选择器说明多校赛是「一个系列挂 N 场」而不是每场各建一次，选择记在 sessionStorage，刷新不丢。
+39. `#/summergov`「⑥ 成绩与导入」→「⑦ 逐题明细」→「⑧ 补题闭环」连成一条链演示本批核心：先贴一份**带题号列**的榜单 CSV 导入（回包给 `matched/unmatched/batch`，未匹配超阈值整批回滚 40240），看逐题矩阵与本场分析（哪题卡的人最多），再点「生成补题清单」由未通过题目自动投影出 `ms_makeup`，走 `pending→doing→solved→verified`，最后「同步错题本」；换一份没有题号列的场次点「本场分析」演示 40245 早退——**这一步是回答「系统价值在哪」的关键**（18 楼原话：这是最费人工的环节）。
+40. `#/summergov`「⑪ 名单与变更」「⑫ 缺勤与淘汰」→ 演示名单不是录完就算：发起公示后立刻点「结束公示并锁定」被 40264 拦（公示需满 `public_days` 天，可 `force=1` 但要写 `note`），锁定后直接删人被 40266 引导去提交变更单，变更单第一签部长、第二签需 `camp:roster`（换 `director` 点第二签演示 40268）；缺勤页先出示窗口元数据（统计跨度、周日休息日不计入、时段总数）再演示达阈值预警、除名必填谈话记录（40270）与候补补录必须指定补入人（40271）。
+41. `#/summergov`「⑬ 费用台账」「⑭ 留校与外出」「⑯ 导师排班」「⑱ 每日一报」+ 越权收口 → 费用页说明「已缴笔数」与「已缴人数」是两个口径（演示库里全缴清只有 1 人，按笔数才有十几条），欠费催办点第二次演示幂等；留校页演示缺家长知情同意书被 40275 拦、手机号非法 40276；外出页点「逾期扫描」出未归清单（含超时小时数，本批修过时间字段污染缺陷，见 11.20 D-7）；排班页演示同导师同日同时段重叠被拦、指导记录不填导师时由 `slot_id` 自动带出；日报页同日重复生成被 40288 拦。**随后换 `member` 登录看同一页：17 个页签（无 ⑬ 费用台账），写按钮只剩自助三项；再换 `observer`：只剩 10 个只读页签且顶部不再出现营期选择器**——用来回答「权限是怎么落在界面上的」。
+42. 收尾说明数据合规：演示库与源码内所有姓名均为化名（张三/李四/王五…王老师），不含讨论区同学与老师的真实姓名；讨论区 7 的 21 项功能全部实现，其中 8 类真实缺陷已修并固化为冒烟 [49]/[50] 段（见 11.20）；暂缓项与理由写在 4.10 节和第 9 节；账号 7 个，密码见第 2 节。
 
 ---
 
@@ -931,6 +1015,84 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 
 **验收边界（如实标注）**：本机无 Edge/Chrome 可执行文件，本批前端验证以 jsdom 渲染 + 真实接口调用为准，弹窗「点提交」之后的写链路（表单序列化 → fetch → 回包 toast）未逐条在真实浏览器点击，其正确性由 [48] 段 109 处接口断言与 11.16 台账覆盖。
 
+### 11.19 本轮测试环境（主题讨论 7 批次）
+
+| 项 | 实测值 |
+| --- | --- |
+| 机器 / 系统 | Windows 11 本地机，PowerShell 7.6.4（无 Bash） |
+| 运行时 | Node.js v22.23.2（`node:sqlite` 仍打印 Experimental 警告，属预期） |
+| 代码位置 | 工作副本 `C:\Users\13971\icpc-system`；U 盘原件 `D:\icpc-system`（exFAT 上 `git` 报 `detected dubious ownership`，故不在 U 盘直接跑 git，改本机副本作业后回写） |
+| 起始提交 | `064a01c v1.6(进行中)：主题讨论 7「暑假集训管理」后端落地` |
+| 冒烟库 | `backend/data/smoke.db`（`node test/smoke.js` 每次重建），端口 5199，118 张表（117 业务表 + `schema_migrations`） |
+| 演示库 | `backend/data/icpc.db`，迁移 001~008 全量应用，与冒烟库表数一致 |
+| 前端验收端口 | 5299（`test/uismoke.js` 内部起真实服务） |
+
+### 11.20 全量冒烟：50 段 1040 项，全绿（本批修 11 类缺陷）
+
+接手时基线：**`node test/smoke.js` 通过 867 项 / 失败 9 项，且脚本末尾崩溃**（`campops.js` 的 [50] 段从未跑到）。逐项复盘后，9 项失败里有 **4 项是断言前提写错**（不是代码问题）：
+
+| 失败项 | 判定 | 处理 |
+| --- | --- | --- |
+| 「未归档场次可直接结束」期望被改坏 | 断言错：`ROUND_FLOW` 要求 `finished→imported→archived` | 期望改为 40236，保留原意 |
+| 「未指定会员被拦 40256」 | 断言错：用的是会员 token，本就无绑定能力 | 改用 admin token 探测 |
+| 「逾期释放不生效」 | 断言错：打到了没有 pending 报名的场次 | 改打有 pending 的 `rFin` |
+| 「复盘 40243 未触发」 | 断言错：缺少同级基线记录，前提不成立 | 先插基线再断言重复 |
+| 其余 5 项 | **真实缺陷** | 见下方 D-1~D-4、D-5 |
+
+真实缺陷台账（本批，全部已修并固化为断言）：
+
+| 编号 | 现象 | 根因 | 修法 | 固化断言 |
+| --- | --- | --- | --- | --- |
+| D-1 | `2026-13-45` 这类日期能落库 | 只做了非空与字符串校验 | 新增 `validDate()/dateField()`，解析后回比年月日，非法 40246 | 日期倒挂 / 假日期 40246 |
+| D-2 | 补题永远同步不进错题本（40245） | CSV 导入把 `ms_solve.prob_title` 写死 `null` 并覆盖种子标题，`sync-wrongbook` 三级匹配（题号→标题→模糊）全落空 | 导入处 `keepTitle` 从本场历史明细回捞同题号标题（**故意不带 `is_deleted=0`**，full 模式先软删），`generate` 用 `titleOf(x)` 回填 | 导入后逐题有标题、同步错题本成功 |
+| D-3 | 补录一次把该题其余字段清零 | `POST /ms/rounds/:rid/solves` 先查时只 `SELECT id` | 改为 SELECT 全字段并保留，GET 响应补 `rows` | 补录后字段不丢 |
+| D-4 | 会员写自己的个人复盘被拦 / 非法会员号被当成合法 | 归属解析把「字段缺失」和「显式非法值」混为一谈 | 缺失回落本人、显式 0/空/不存在 → 40253；非 `ms:manage` 代写他人 → 403；响应回传解析后的 `member_id` | 40253、403、本人可改可删 |
+| D-5 | 逾期释放每跑一次就多递补一次 | 递补结果写 `pending`，下一轮扫描又把它当待确认 | 改 `confirmed` + `confirmed_at`，二次扫描幂等成立 | 连续两次扫描计数不变 |
+| D-6 | [50] 段一进来就 `slots.forEach is not a function` | `camp_camp.checkin_slots` 有两代格式（数组 / `{slots,codes}`），库里 1、5 号营是对象、2、3 号是数组、4 号为 NULL | 新增 `slotListOf()` 统一取时段 | 三个营期都能算缺勤 |
+| D-7 | 外出登记的 `out_at` 落成 `"2026-"`，超时小时数与逾期判定全部失真 | `hhmm()` 设计上只吃纯时刻，却被喂 `new Date().toISOString()`，`slice(0,5)` 截出年份前缀 | 新增 `dtOf()`（纯时刻补当天 / 日期补 00:00 / 带日期串截 16 位 / 空值取当前）、`timeOf()`、`hrsDiff()`（按 `Date.parse`，跨天正确），替换外出登记、销假、逾期扫描三处 | `/outings/overdue` 的 `nowTime` 为标准 `YYYY-MM-DD HH:MM` |
+| D-8 | 费用「已缴」数字与前端「已缴笔数」打架、GET 接口读不到参数、排班重叠检测形同虚设、日报同日重复生成报错文案错、`ops-summary` 缺三档 | `fee-audit.paidCount` 按人数算；用 `req.body` 给 GET 传阈值；重叠 SQL 第二个占位符漏传 `slot_date`；日报只写 `date` 不写 `report_date`；15 项未分级 | 拆成 `paidCount`（笔）+ `paidPeople`（人）+ `owing`；参数改 query；补占位符并过滤 cancelled；日期双写且区分草稿/已发布两种 40288 文案；15 项补 `stage` 与待办计数 | 费用对账、排班重叠、日报重复生成三条断言 |
+| D-9 | `sql/schema-mysql.sql` 只有 95 张表，且 `ms_series` 17 列只生成 5 列 | 生成器 `splitTop()` 不识别 `--` 行注释：注释残留粘到下一列开头，列名正则匹配失败后 `continue` 静默丢列；且从未跟到迁移 008 | `stripSqlComments()`（跳过字符串字面量）+ `splitTop()` 增加引号态；`DOMAIN` 补 `ms_`；逐表用 `PRAGMA table_info` 与 DDL 列数比对，117 张表 0 处不符 | 派生一致性脚本（见 11.22） |
+| D-10 | 前端接口页与探针看不到 ms 域路由（锚定 `^/api/ms/` 命中 0 条，宽松 `/ms/` 命中 47 条） | `src/app.js` 的 `mountPrefix` 未先还原 Express 的 `\/` 转义就截断可选段/前瞻，返回脏前缀 | 先还原转义再截断，并去掉尾部斜杠（否则拼成 `/api//ms/...`） | `/api/meta/routes` 前缀断言 |
+| D-11 | `observer` 打开 `#/summergov` 整页报错 | 顶部栏无条件请求 `/camps`（需 `camp:read`），而菜单入口条件是 `ms:read OR camp:read` | 无营期权限时只渲染联赛侧 10 个页签，总览卡片显示「当前身份没有营期数据权限」 | uismoke 的 observer 身份 18 项 |
+
+修复后回归轨迹（本机日志）：run-01 **867 / 9（崩溃）** → run-02~07 逐个消除 → run-08 1029 / 1 → run-09 **1030 / 0** → 补 D-7 时间污染后 **1030 / 0** → 补 ③ 催办接口与 10 项断言后 **1040 / 0**。既有 [1]~[48] 段无回归。
+
+新增 **[49] 段（msleague 联赛域）** 与 **[50] 段（campops 治理域）**，其中 ③ 报名截止催办为本轮补齐的第 21 项差集：`POST /ms/rounds/:rid/reminders/scan` 落 `sys_remind_log`（`scene=ms_reg / ms_makeup`），实测断言含「非法场景码先拒、`nodes` 非法 40255、未设截止 40254、未进窗口给原因不静默成功、双场景可查、报名催办有真实对象、`pushed === sent`、二次扫描只计 `duplicated`、会员 403」。
+
+### 11.21 前端渲染验收（`test/uismoke.js`，5 身份 121 项）
+
+方式：零依赖 DOM 垫片（脚本内自带 `Element / document / fetch / localStorage / sessionStorage`，不引 jsdom）+ 真实 Express 服务（端口 5299）+ 真实 `frontend/js/api.js`、`ui.js`、`views/summergov.js`，逐身份渲染 18 个页签并采集按钮与错误文本。
+
+首轮跑出 **coach 19 通过 / 2 失败**（只出现 16 个页签、写按钮缺失）。复盘结论是**验收脚本自身两处缺陷**，而非视图缺陷：
+
+1. 脚本用 `import('api.js?r=coach')` 做实例隔离，但 `ui.js` / `summergov.js` 内部是静态 `import './api.js'`（无 query），解析成**另一个未登录实例** → `store.me` 为空 → `can()` 恒 false → 带 `perm` 的 ⑩⑬ 页签与所有写按钮消失；
+2. 按钮集合只在最后一次页签渲染后取样（切页签会 `clear()` 旧 DOM），只剩末个页签的按钮。
+
+另外还踩到「默认营期没有联赛系列」导致依赖系列/场次的页签根本不发请求（等于没测），以及 harness 误用 `camp_id` 而后端读 `campId`。修完这四点是 **coach 24 / 0**。
+
+| 身份 | 权限要点（`auth.js` 实测） | 应见页签 | 断言 | 结果 |
+| --- | --- | --- | --- | --- |
+| coach | `ms:*` + `camp:*` | 18 | 26 | 通过 |
+| vice_president | `ms:read/manage/result` + `camp:read/signup/roster/fee` | 18 | 26 | 通过 |
+| director | `ms:read/manage` + `camp:read/signup/fee/ops` | 18 | 26 | 通过 |
+| member | `ms:read` + `camp:read/signup` + `ct:register` | 17（无 ⑬ 费用台账） | 25 | 通过 |
+| observer | 仅 `ms:read` | 10（营期治理 8 个页签全隐） | 18 | 通过 |
+
+合计 **121 项全绿**。按钮级显隐断言的口径全部对齐后端接口的 `requirePerm`（登记外出=`camp:signup`、新增排班=`camp:update`、写复盘=`ms:read`），因此 director 看不到「新增排班」、member 看得到「登记外出」都是正确结果，而不是缺陷。
+
+### 11.22 派生一致性检查
+
+| 检查 | 命令 | 实测结果 |
+| --- | --- | --- |
+| 接口清单 | `node test/dump-routes.js` | `data/routes.txt` **555 条**（GET 227 / POST 246 / PATCH 48 / DELETE 32 / PUT 2），`/api/ms/*` 48 条，`/api/camps|camp-*` 治理相关 129 条，重复 0 |
+| MySQL DDL | `node test/mysql-ddl.js` + 逐表 `PRAGMA` 比对 | **117 张表 / 2033 个列定义 / 96 条索引**，`TEXT DEFAULT 0`、`括号不配对索引语句 0`，**逐表列数与运行库 0 处不符**（修 D-9 前有 40+ 张表丢列） |
+| 功能差集 | 21 项 × 三方交叉（表存在 / 路由在清单内 / 页签已注册） | **21 项全部闭环，差集 0**（唯一缺口是 ③ 催办，已在本轮补接口与断言） |
+| 全仓扫描 | 逐文件 `node --check` | **63 个 JS 文件语法全通过**（前端 ESM 先复制为 `.mjs` 再校验） |
+| 字典与权限 | `src/core/dict.js` / `src/core/auth.js` 实测 | 字典键 **106** 个（本批 +24），权限点 **61** 个，角色 **8** 个 |
+| 迁移与体量 | `src/migrations` / `src/seed/seed.js` | 迁移 8 个文件共 **1671** 行（`008_summer.sql` **456** 行、22 张新表、11 条 ALTER、41 条索引），`seed.js` **2051** 行 |
+
+> 说明：同学交接信息里提到的 `prescan` 产物在本仓库并不存在（全仓按文件名检索无命中），因此本轮不声称做过该项，派生一致性以上表四项为准。仓库交付体量以 `git count-objects -vH` 与本机文件统计为准，不沿用外部机器的历史数字。
+
 ---
 
 ## 12. 修改更新记录（按功能板块）
@@ -950,8 +1112,9 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 | **v1.4.1** | **2026-12-01（深夜）** | **要求对 v1.4「再检查一遍」——不看冒烟是否复跑，而是看功能是否真能用** | **端到端复检批次**：以「从零建一场校赛」的 15 分节全链路脚本复检 11 项（**128 项断言全绿**），抓出 **9 类真实缺陷并全部修掉**——① `slot` 无字典无校验（补 `ct_role_slot`，字典 72 → **73 组**）② `uq_ctrole` 唯一键漏 `slot`（改 005 + 新增 **`006_ct_role_slot.sql`**）③ 批量排班吞错误（回包补 `errors[]`）④ **整卷封存自锁**（白名单补 `sealed/published`，新增 `seal-all` / `unseal-all`）⑤ **题面只是假脱敏**（四字段置 null + 删「开赛即放开」旁路）⑥ 异议缺最小信息量与去重（**40205/40206/40207**）⑦ **签到码可替全班签到**（**40313** + 更正分支记 `CHECKIN_FIX` + 状态过字典）⑧ 出勤率算出 **133.3%**（抽 `checkinStats()` 统一口径，非报名单列 `outside`）⑨ **学员侧无任何入口**（新增第 13 页签「⑬ 我的赛事」）；另修跨模块两处：`ui.js` 的 `formModal` 支持 `desc`（救回全站 30+ 处静默失效的说明文字）、三处手填会员 ID 改下拉；补 **`vp / 123456`** 副会长演示账号（否则其 4 条赛事权限根本没法演示）；40176 / 40177 拆分避免一码两义；全链路固化为冒烟 **第 [47] 段** | **417 / 89 / 32 / 670** | **全量冒烟 47 段 670 通过 / 0 失败（564 → 670）；端到端链 128/128；jsdom 以 `coach` + `member` 双身份点完 13 页签无「加载失败」；`formModal desc` 单元验证；MySQL DDL 镜像重导后含 1 条合法函数索引** |
 
 | **v1.5** | **2026-12-01（次日）** | **主题讨论 6「非 XCPC 比赛报名管理」41 条回复 + 老师需求表 FR-NXC-001~006** | **老师给的 6 条 FR 不按比赛名字拆功能，改造成「一套通用报名 + 每份赛事配置」并落成 10 项**：新增 `007_nxc.sql`（6 表 + 17 列 + 9 索引）、`core/regflow.js` 公共报名流、`contestnxc.js` 模块 **33 条接口**、字典 **9 组 / 24 项**、新增 `ct:form / ct:trip / ct:notice` 三个权限点、错误码 **40208~40232**、业务规则 **45~54**、`seed.js` 20.16 段演示数据（蓝桥杯改造成配置化示范赛，新增天梯赛 / 码蹄杯）、冒烟 **[48] 段 109 处断言**、前端 `nxcgov.js`（`#/nxcgov` 10 页签）；**报名与审核没有新开第二套入口**——`POST /contests/:id/register` 与 `approve` 改为调用 `regflow`；另修 9 项缺陷（见 11.16），其中 2 项高危：**事务嵌套导致撤回报名 500**、**赛事详情/报名列表透传裸 `form_data` 导致身份证号明文外泄** | **450 / 95 / 33 / 780** | **冒烟 48 段 780 通过 / 0 失败（670 → 780）；本批专项探针 76 项全绿（首跑 58/15）；jsdom 双身份点完 10 页签 0 错误；`routes.txt` 450 条、`schema-mysql.sql` 95 表 / 55 索引、`/api/health` 97 表、字典 82 组，四项机器产物与文档逐项核对** |
+| **v1.6** | **2026-12-02** | **主题讨论 7「暑假集训管理」51 条回复 + 老师功能表 FR-SUM-001~008** | **8 条 FR 展开为 21 项，分两个域落地**：`008_summer.sql`（**22 张新表 = `ms_` 9 + `camp_` 13，另 11 条 ALTER 增列、41 条索引**）、`msleague.js`（**1311 行 / 48 条接口**）、`campops.js`（**1617 行 / 129 条 camp 域接口**）、字典新增 **24 组**、错误码 **40233~40290（实测 51 个，7 个预留）**、`seed.js` 1780 行起 ms 域 + 2011 行起每日一报、冒烟 **[49]/[50] 两段**、前端 `summergov.js`（**1636 行 / `#/summergov` 18 页签 + 营期→系列→场次三级选择器**）；**成绩导入不新开第二套录入入口**（人工 + CSV 双模式同写 `ms_result`，批次可回滚），**补题不另建题单表**（`ms_makeup` 是 `ms_solve` 的投影）；本轮修 **11 类缺陷**（见 11.20），其中影响数据正确性最大的四项：日期假值能落库、CSV 导入清空题目标题导致补题同步错题本永久失效、`hhmm()` 吃 ISO 串把外出时间污染成 `"2026-"`、MySQL DDL 生成器吞掉行注释后的整列；**另补齐 ③ 报名截止催办这一处真实功能差集**（新接口 + 10 项断言） | **555 / 117 / 34 / 1040** | **冒烟 50 段 1040 通过 / 0 失败（接手 867/9 且末尾崩溃 → 1030/0 → 1040/0）；`test/uismoke.js` 零依赖垫片起真实服务，5 身份 121 项全绿；`routes.txt` 555 条、`schema-mysql.sql` 117 表 / 2033 列 / 96 索引且逐表列数与运行库 0 处不符；21 项功能按「表 / 路由 / 页签 / 校验 / 断言」五方核对差集为 0；全仓 63 个 JS 文件 `node --check` 全通过** |
 
-### 12.2 功能板块明细（主题 4 集训 15 项 + 主题 5 赛事 11 项 + v1.4.1 复检批次 + 主题 6 非 XCPC 报名 10 项）
+### 12.2 功能板块明细（主题 4 集训 15 项 + 主题 5 赛事 11 项 + v1.4.1 复检批次 + 主题 6 非 XCPC 报名 10 项 + 主题 7 暑假集训 21 项）
 
 #### 板块 A｜功能② 考勤归集与签到码（`campgov.js`）
 
@@ -1135,6 +1298,55 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 6. **seed 20.16 段**：蓝桥杯（id 4）改造成配置化示范赛（9 字段 / 6 报名 / 18 留痕 / 2 行程 / 7 材料 / 缴费记录 / 3 催办），新增天梯赛（id 6，`reg_mode=team`，3 团体分 + 9 条 import 成绩）、码蹄杯（id 7，`reg_mode=both`）；证件号统一合成占位 `42010120050101+序号+X`、手机号统一 `1380000xxxx`，不含真实个人信息。
 7. **冒烟 [3] 段改写 + [48] 段新增**：[3] 把「报名必须指定队伍或个人」拆为「省略 `member_id` 按当前账号身份报名」+「无会员身份仍需显式指定对象（40081）」；[48] 按 ①~⑩ 分组写 109 处断言，含 3 组「无权限看不到明文 / 有权限看得到」的成对反证（沿用规则 10）。
 
+#### 板块 V｜主题 7 联赛域骨架（`008_summer.sql` 的 `ms_` 9 表 + `msleague.js` 前半）
+
+- 交付内容：联赛系列（同名同年唯一 40233、归档后禁改 40259）、场次（自动补 `round_no`、状态机 `unopened→running→finished→imported→archived` 不许跳级 40236、报名截止晚于开赛 40237）、赛程日历与撞车检测（同时段冲突 40235 + `detail`，`accept_conflict=1` 放行并回 `conflicts`；跨营同场不互斥）、OJ 账号绑定（批量逐行报错 40238 不整批失败、`/accounts/gap` 出缺 handle 名单）、场次报名（来源必须是名单 40247/40250、名单外报名回 `notInRoster`、逾期需教练 `force`、`from-roster` 一次生成并回报 `created/skipped/released/blocked`、`auto-release` 逾期释放并顺位递补）。
+- v1.6 变更：`mountPrefix` 修脏前缀（D-10）使 `/api/meta/routes` 能正确列出 47 条 ms 路由；`/ms/rounds/:rid` 的 `PATCH` 支持把 `reg_deadline` 显式改回 `null`（催办 40254 由此可达）。
+- 涉及文件：`backend/src/modules/msleague.js`、`backend/src/app.js`、`backend/src/migrations/008_summer.sql`。
+- 验证：冒烟 [49] 段的系列/场次/日历/账号/报名五组断言；`GET /ms/calendar` 实测返回 `calendar[].list` 与 `conflictRounds`。
+
+#### 板块 W｜主题 7 成绩双模式与逐题明细（`msleague.js` 中段）
+
+- 交付内容：人工录入（逐行校验 40251，已确认锁定后需 `force=1` 40244）、榜单 CSV 导入（空表头 40239、未匹配超阈值整批回滚 40240、批次落 `ms_import_batch` 可 `rollback` 且重复回滚 40249）、逐题明细 `ms_solve`（补录保留原字段，不静默清零）、本场分析（无明细 40245，返回按题号统计的通过率与卡题排行）。
+- v1.6 变更：修 D-2（导入写死 `prob_title=null` 并覆盖种子标题）、D-3（`POST /ms/rounds/:rid/solves` 原本只 `SELECT id`）。
+- 涉及文件：`backend/src/modules/msleague.js`。
+- 验证：新增断言「导入后逐题有标题」「补录后字段不丢」「回滚后成绩与明细同步消失」；演示库实测 round 5 只有 22 条 CSV 明细且全库无标题来源，rounds 1~4 各 143 条带标题。
+
+#### 板块 X｜主题 7 补题闭环与三级复盘（`msleague.js` 后段）
+
+- 交付内容：补题由未过题 `generate` 投影（40242 只能改自己的、教练可核验 `verified`）、状态流转 `pending→doing→solved→verified` + `scan-overdue` 逾期单列、`/makeups/stats` 回 `items/people/overallRate/overdueCount/leaderboard/byProblem`、`sync-wrongbook` 三级匹配进错题本；复盘 personal/team/round 三级（同级重复 40243 需 `overwrite=1`、个人复盘归属 40253、代写他人 403）。
+- v1.6 变更：修 D-4、D-5；复盘响应回传解析后的 `member_id`，前端不再靠猜。
+- 涉及文件：`backend/src/modules/msleague.js`、`backend/src/modules/wrongbook.js`（只读联动，未改）。
+- 验证：冒烟断言「生成 → 流转 → 核验 → 同步错题本」全链 + 「二次递补幂等」；`/ms/summary` ⑩ 催办记录、⑨ 复盘数、⑦ 补题完成率三项可复算。
+
+#### 板块 Y｜主题 7 名单治理（公示锁定 / 变更双签 / 缺勤淘汰，`campops.js` 前段）
+
+- 交付内容：`camp_roster_lock` 轮次（发起公示 40265、未满 `public_days` 40264、重开 40263、已锁定禁删 40266、导出名单）+ `camp_roster_change` 双签（重复提交 40267、二签越权 40268、非名单成员移出 40269、变更落地写回名单）+ 缺勤预警与 `camp_elimination`（除名必填谈话记录 40270、候补补录需 `replaced_by` 40271、回滚）。
+- v1.6 变更：修 D-6——`slotListOf()` 兼容 `checkin_slots` 两代格式；`absenceOf` 增返 `slotCount / spanDays / sundayDays / weekdayDays / window`，让「缺勤 N 次」这个数字可被复核（周日休息日不计入）。
+- 涉及文件：`backend/src/modules/campops.js`。
+- 验证：实测营期 1 为 2026-07-10~08-10（32 天、5 个周日、2 个时段），梯队分布 `main/second/backup` = 5/13/3+（member 3、4、20 为 backup）；断言「同一时段重复扫描计数不变」。
+
+#### 板块 Z｜主题 7 后勤四件套（费用 / 留校 / 外出 / 黑名单，`campops.js` 中段）
+
+- 交付内容：`camp_fee_plan` + `camp_fee_payment`（重名 40272、金额非法 40273、差额或减免未说明 40274、对账 `fee-audit`、批量登记、催办扫描幂等、票据 CSV 导出 40289）；`camp_stay_apply`（缺家长知情同意书 40275、手机号 40276、同起始日重复 40277、未绑定会员 40278、审核 `op:'reject'` 兼容、导出）；`camp_outing`（同时段重复 40279、销假、`/outings/overdue` 逾期清单）；`camp_blacklist`（`warn/block` 分级、block 需 `camp:ops` 40282、解除 40281、报名侧拦截 40262）。
+- v1.6 变更：修 D-7（`dtOf/timeOf/hrsDiff` 三处时间污染）、修 D-8（`paidCount` 改按笔数并新增 `paidPeople` / `owing`、GET 参数改 query、催办响应补 `pushed`、黑名单解除兼容 `note`/`release_note`、越权统一 403）。
+- 涉及文件：`backend/src/modules/campops.js`。
+- 验证：实测 `camp_fee_payment` 全缴清仅 1 人、按笔数 ≥12 笔——「已缴人数」与「已缴笔数」必须分开显示，否则前端会拿 1 当 12；`/camps/1/outings/overdue` 修复后 `nowTime` 为标准 `YYYY-MM-DD HH:MM`。
+
+#### 板块 AA｜主题 7 排班·入营·分组·每日一报（`campops.js` 后段）
+
+- 交付内容：`camp_mentor_slot` + `camp_mentor_log`（日期非法 40283、一对一缺学员 40284、重叠检测、`mentor-coverage` 覆盖率）、`camp_entry_test`（成绩 0-100 逐行 40285、批量回 id 数组）、`camp_team_rule`（每组 2-6 人 40286、`preview` 真实预览不落库、`apply` 已存在分组需 `force=1` 40287）、`camp_daily_report`（五段 JSON 统计、日期非法 40290、同日重复生成/已发布重复推送 40288、发布后写 `publisher/pushed`）+ 治理台 `ops-summary` 15 项三档。
+- v1.6 变更：指导记录的导师由 `slot_id` 自动带出（不再强制手填 `staff_member_id`）；排班重叠 SQL 补上漏传的 `slot_date` 占位符并过滤 `cancelled`；`ops-summary` 十五项补齐 `stage` 三档与待办计数（旧版留有 15 行重复块已删）。
+- 涉及文件：`backend/src/modules/campops.js`。
+- 验证：`daily-reports` 的 `attendance/task_stat/makeup_stat/roster_stat/safety` 是 JSON 列，前端按 `arrVal()` 兜底解析；断言「生成 → 重复生成被拦 → force 覆盖 → 发布 → 重复发布被拦」。
+
+#### 板块 AB｜主题 7 前端治理台（`frontend/js/views/summergov.js` + `main.js`）
+
+- 交付内容：`#/summergov` 18 个页签与 4.10 节 ①~㉑ 对应，顶部营期→系列→场次三级选择器（默认落在有场次的暑假营并优先已出成绩场次，三级全部记 sessionStorage），`main.js` 注册 `import summergov` + 合并进 `VIEWS` + 菜单挂在「训练与集训」组 `campgov` 之后、按 `ms:read OR camp:read` 显隐。
+- v1.6 变更：写自己的代码时修掉 5 类自伤问题——非 async 箭头函数里写 `await`（2 处）、6 处括号不配平（自写扫描器一次定位）、`api.del()` 不带 body 导致 DELETE 传 `force/reason` 失效（统一改 `api.req('DELETE', path, body)`）、`confPend` 误用不存在的 `camp_signup.confirm_status`（改 `status='approved' AND confirmed_at IS NULL`）、日期字段 `camp_id` 与后端 `campId` 驼峰不一致。
+- 涉及文件：`frontend/js/views/summergov.js`（新建）、`frontend/js/main.js`。
+- 验证：`test/uismoke.js` 五身份 121 项全绿（见 11.21）；过程中修掉 D-11（observer 无 `camp:read` 整页报错）与催办按钮入口缺失。
+
 ### 12.3 底座、数据与合规板块
 
 | 板块 | 文件 | 变更内容 | 验证 |
@@ -1179,6 +1391,20 @@ npm start            # 监听 http://localhost:5178（同源托管 frontend 静�
 | 前端（v1.5） | `frontend/js/views/nxcgov.js`（新增 **599 行**）、`frontend/js/main.js` | 10 页签治理台 + 报名配置弹窗 + 字段模板管理 + 候补队列 + 三模板导出与明文二次确认 + 行程/材料/缴费/催办弹窗 + 「我的报名」；菜单「赛事」组新增入口，视图按 `ct:read` 显隐 | jsdom 双身份（coach / member）点完 10 页签与 6 弹窗，**控制台错误 0**；`node --check`（拷 `.mjs`）通过 |
 | 合规扫描（v1.5） | 全仓 + 运行库 | 复扫真实姓名清单（sha256 比对）与敏感串：新增 seed 的证件号/手机号为合成占位（`42010120050101+序号+X` / `1380000xxxx`），文档与代码不含真实个人信息；`data/*.db`、`*.db.bak*`、日志、`.env` 均在 `.gitignore` 内 | 推送前扫描 0 命中；`git status` 无未忽略的本地文件 |
 | 文档（v1.5） | `backend/README.md`、`README.md` | 新增 **4.9 节**（10 项功能对照 + 8 条设计取舍 + 暂缓）；第 4 节表数/字典/索引/迁移/演示库规模刷新；第 5 节 40208~40232 表；第 6 节规则 **45~54**；第 7 节规模数字与测试脚本清单；第 8 节 10 视图 33 页面 + `nxcgov.js` 文件行；第 9 节已实现/暂缓追加；第 10 节答辩脚本扩到 **42 步**（新增 38~41）；新增 **11.15~11.18** 测试记录；第 12 节新增 v1.5 行、板块 T/U、12.3 十二行；根 README 同步 450 / 95 / 82 / 780 / 33 页面与主题 6 段落 | 与 `routes.txt`、`schema-mysql.sql`、`/api/health`、`/api/meta/dicts`、冒烟输出逐项核对 |
+
+| 迁移（v1.6） | `backend/src/migrations/008_summer.sql`（同学批次引入，本轮复核） | 暑假集训域 **22 张新表**（`ms_series / ms_round / ms_account / ms_registration / ms_result / ms_solve / ms_import_batch / ms_makeup / ms_review` + `camp_roster_lock / camp_roster_change / camp_elimination / camp_fee_plan / camp_fee_payment / camp_stay_apply / camp_outing / camp_blacklist / camp_mentor_slot / camp_mentor_log / camp_entry_test / camp_team_rule / camp_daily_report`）+ **11 条 ALTER 增列 + 41 条索引**；文件头逐条写「功能 ↔ 表列 ↔ 讨论区楼号」 | 迁移台账出现 `008_summer`；冒烟库与演示库均为 118 张表（117 业务表 + `schema_migrations`） |
+| 模块注册（v1.6） | `backend/src/app.js` | 追加 `msleague / campops`（共 **26 个模块**）；并修 `mountPrefix` 未还原 `\/` 转义导致的脏前缀（D-10） | 启动无路由冲突，路由 **555 条**；`/api/meta/routes` 锚定 `^/api/ms/` 命中 47 条（修前 0 条） |
+| 权限（v1.6） | `backend/src/core/auth.js`（同学批次引入，本轮逐点实测） | 联赛域 `ms:read / ms:manage / ms:result`，治理域 `camp:read / camp:signup / camp:roster / camp:fee / camp:ops / camp:update / camp:notice`；其中 `camp:update`、`camp:notice` 仅经 `camp:*` 通配授给 coach / president / super_admin | 全仓权限点 **61** 个、角色 **8** 个；`uismoke` 五身份的按钮显隐逐条对上 |
+| 字典（v1.6） | `backend/src/core/dict.js` | 新增 **24 组**：`ms_platform / ms_series_status / ms_round_status / ms_reg_status / ms_solve_status / ms_result_source / ms_makeup_status / ms_makeup_source / ms_review_level / roster_lock_stage / roster_change_type / roster_change_status / elimination_type / elimination_status / camp_fee_status / camp_fee_method / stay_apply_status / outing_type / outing_status / blacklist_source / blacklist_level / blacklist_status / mentor_mode / team_rule_mode`；`ct_remind_scene` 复用并含 `ms_reg / ms_makeup` | `/api/meta/dicts` 返回字典键 **106** 组；前端下拉全部走 `dictOptions()` 同源，不写死中文 |
+| 错误码（v1.6） | `backend/src/modules/msleague.js`、`campops.js` | 新段 **40233~40290**（实测 **51** 个实占号，40241/40248/40257/40258/40260/40261/40280 预留不复用）；「必须写原因」类合并到 **40274**、「无可处理记录」合并到 **40289** | 第 5 节新增对照表；冒烟按码逐条断言 |
+| 接口（v1.6 本轮补） | `backend/src/modules/msleague.js` | 新增 **`POST /ms/rounds/:rid/reminders/scan`**（报名截止与补题逾期催办，幂等复用 `sys_remind_log`，参数 `scenes / nodes / ignore_window`）——这是 008 文件头声明为第 3 项功能、但运行时一直没有实现接口的唯一差集 | ms 域路由 47 → **48**；本轮新增 10 项断言全绿 |
+| 演示数据（v1.6） | `backend/src/seed/seed.js`（同学批次引入，本轮复核） | 1780 行起 ms 域（系列 / 场次 / 账号 / 报名 / 成绩 / 逐题 / 补题 / 复盘）、2011 行起每日一报、22.19 段催办日志；round 5 为 22 条无标题 CSV 明细，rounds 1~4 各 143 条带标题 | 冒烟与 uismoke 均以该库为基准跑通；`/ms/makeups/stats` 与看板 `makeupRate` 同口径（容差 12 以内断言） |
+| 派生产物（v1.6） | `backend/data/routes.txt`、`backend/sql/schema-mysql.sql` | 重生成：路由 450 → **555 条**；DDL 95 → **117 个 CREATE TABLE / 2033 个列定义 / 96 条索引 / UNIQUE 53 / PRIMARY KEY 118 / 表达式索引 5**，并新增「逐表 `PRAGMA table_info` 与 DDL 列数比对」自检 | 两项均 0 差异；`.gitignore` 注释里的 450 条同步改为 555 条 |
+| 派生工具（v1.6） | `backend/test/mysql-ddl.js` | 修 **静默丢列**缺陷：新增 `stripSqlComments()`（跳过字符串字面量里的 `--`）+ `splitTop()` 增加单引号态；`DOMAIN` 补 `ms_` 域；头注释改为「源结构 = `data/icpc.db`（迁移 001~008 全量）」 | 修前 `ms_series` 17 列只吐 5 列、40+ 张表缺列；修后 117 张表逐表列数与运行库完全一致 |
+| 前端（v1.6） | `frontend/js/views/summergov.js`（新增 **1636 行**）、`frontend/js/main.js` | 18 页签治理台 + 三级选择器 + 弹窗表单 + 逐题矩阵 + 分组真实预览；菜单「训练与集训」组注册 `summergov`，视图按 `ms:read OR camp:read` 显隐；无营期权限时降级为联赛只读视图（D-11） | `node test/uismoke.js all` 五身份 121 项全绿 |
+| 测试框架（v1.6） | `backend/test/smoke.js`、`backend/test/uismoke.js`（新增 **228 行**） | [49]/[50] 两段扩写：4 项断言前提改写（未归档终态、40256 探测身份、逾期释放目标场次、复盘基线）、新增催办 10 项、越权与补录标题等反证；`uismoke.js` 自带零依赖 DOM 垫片起真实服务做前端渲染验收 | **50 段 1040 通过 / 0 失败**（接手 867/9 且崩溃 → 1030/0 → 1040/0）；前端 121 项全绿 |
+| 合规扫描（v1.6） | 全仓 + 运行库 | 新增文件与改动均无真实姓名/证件号；`data/*.db`、`*.db.bak*`、`*.log`、`secret.key`、`probe*` 全部在 `.gitignore` 内；临时探针与运行日志提交前已删除，同学原有 `probe.js / probe2.js` 保持原样 | 提交前 `git status` 仅 **7 改 + 2 新增**，无运行期产物 |
+| 文档（v1.6） | `backend/README.md`、`README.md` | 新增 **4.10 节**（21 项对照 + 设计取舍 + 暂缓）；第 5 节 40233~40290 码表；第 7 节规模与四个测试脚本；第 8 节 11 视图 34 页面；第 9 节补 21 项与集训侧暂缓；第 10 节新增第 38~41 步演示脚本；第 11 节新增 11.19~11.22；第 12 节板块 V~AB 与 v1.6 行；根 README 同步 555 / 117 / 34 / 1040 | 文档内所有规模数字均为本机实测（模块 26、字典 106、权限 61、迁移 1671 行、008 456 行），未沿用外部机器历史数字 |
 
 ### 12.4 后续维护约定
 

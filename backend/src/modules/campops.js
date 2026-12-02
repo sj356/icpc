@@ -36,10 +36,44 @@ const dayPlus = (base, n) => new Date(Date.parse(base) + n * 864e5).toISOString(
 const campOf = (id) => one(db.get('SELECT * FROM camp_camp WHERE id=? AND is_deleted=0', [id]), '营期不存在');
 const memberOf = (id) => one(db.get('SELECT id,name,student_no,grade,tier,member_status FROM mem_member WHERE id=? AND is_deleted=0', [id]), '会员不存在');
 const noField = (data) => { if (!Object.keys(data).length) throw new ApiError('没有需要更新的字段', 40001); };
+/**
+ * 签到时段：camp_camp.checkin_slots 有两种历史写法——
+ * 旧版直接存数组 ["morning","evening"]，campgov 的动态码上线后存成 {slots:[...], codes:{...}}。
+ * 这里统一取成时段数组，避免把对象当数组 forEach 直接 500。
+ */
+const DEFAULT_SLOTS = ['morning', 'afternoon', 'evening'];
+function slotListOf(camp) {
+  let raw = camp && camp.checkin_slots;
+  if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch (_) { raw = null; } }
+  if (Array.isArray(raw)) return raw.length ? raw : DEFAULT_SLOTS;
+  if (raw && Array.isArray(raw.slots) && raw.slots.length) return raw.slots;
+  return DEFAULT_SLOTS;
+}
 const isPhone = (v) => /^1[3-9]\d{9}$/.test(String(v || ''));
 const isTime = (v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || ''));
 const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 const hhmm = (t) => String(t || '').slice(0, 5);
+/**
+ * 时间入参归一化。外出登记/归寝销假这类字段，前端既可能传纯时刻 "21:30"，
+ * 也可能传带日期的 "2026-08-10 21:30:00"，还可能干脆不传（取当前时间）。
+ * 之前用 `${today()} ${hhmm(new Date().toISOString())}` 兜底，而 hhmm 是截前 5 个字符，
+ * 喂 ISO 串得到的是 "2026-"，落库成 "2026-12-02 2026-"——字符串比较、逾期扫描、超时小时数全部失真。
+ * 统一走这里，出口一律 "YYYY-MM-DD HH:MM"。
+ */
+function dtOf(v) {
+  const s = String(v === undefined || v === null ? '' : v).trim();
+  if (!s) return now().slice(0, 16);
+  if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(s)) return `${today()} ${`0${s}`.slice(-5)}`;
+  if (s.length === 10) return `${s} 00:00`;
+  return s.slice(0, 16);
+}
+/** 从 "YYYY-MM-DD HH:MM" 里取 HH:MM；本来就是纯时刻则原样返回 */
+const timeOf = (s) => { const v = String(s || ''); return v.includes(' ') ? v.slice(11, 16) : v.slice(0, 5); };
+/** 两个时间点相差几小时（正=前者更晚），跨天也正确 */
+const hrsDiff = (a, b) => {
+  const x = Date.parse(dtOf(a).replace(' ', 'T')); const y = Date.parse(dtOf(b).replace(' ', 'T'));
+  return Number.isFinite(x) && Number.isFinite(y) ? Math.round(((x - y) / 36e5) * 10) / 10 : 0;
+};
 const toMin = (t) => Number(hhmm(t).slice(0, 2)) * 60 + Number(hhmm(t).slice(3, 5));
 
 /** 营员名册：报名通过 + 集训附加信息（住宿/报到状态），FR-SUM-001 人员确定的底座 */
@@ -84,13 +118,15 @@ function attendanceIndex(camp) {
  * 整天无任何签到记录才计 1 个「无故缺席日」，用于淘汰预警阈值。
  */
 function absenceOf(camp, idx, memberId, upto) {
-  const slots = db.jsonCol(camp, 'checkin_slots', ['morning', 'afternoon', 'evening']);
+  const slots = slotListOf(camp);
   const end = upto && upto < camp.end_date ? upto : camp.end_date;
   let expect = 0; let present = 0; let late = 0; let leave = 0; let absent = 0;
+  let spanDays = 0; let sundayDays = 0;
   const dayAbsent = {};
   if (camp.start_date) {
     for (let d = camp.start_date; d <= end; d = dayPlus(d, 1)) {
-      if (new Date(`${d}T00:00:00`).getDay() === 0) continue;   // 周日休息
+      spanDays += 1;
+      if (new Date(`${d}T00:00:00`).getDay() === 0) { sundayDays += 1; continue; }   // 周日休息，不计入应到
       slots.forEach((slot) => {
         const cov = idx.leaves.some((L) => L.member_id === memberId && L.start_date <= d && L.end_date >= d
             && (!L.slotList.length || L.slotList.includes(slot)));
@@ -105,7 +141,14 @@ function absenceOf(camp, idx, memberId, upto) {
     }
   }
   const absentDays = Object.keys(dayAbsent).filter((d) => dayAbsent[d] >= slots.length).length;
-  return { expect, present, late, leave, absent, absentDays, rate: expect ? Number((((present + late) / expect) * 100).toFixed(1)) : null };
+  /* 把统计窗口一并回传：前端和复核都要能验证「周日没进分母」，
+     否则只给一个 expect 数字，谁也看不出它是按整段营期还是按周算的 */
+  return {
+    expect, present, late, leave, absent, absentDays,
+    slotCount: slots.length, spanDays, sundayDays, weekdayDays: spanDays - sundayDays,
+    window: { start: camp.start_date || null, end: end || null },
+    rate: expect ? Number((((present + late) / expect) * 100).toFixed(1)) : null,
+  };
 }
 
 /* ============================ ① 名单公示与锁定（35 楼：公示 3 天后锁定） ============================ */
@@ -359,13 +402,19 @@ router.get('/camps/:id/absence-alert', auth.authMiddleware, auth.requirePerm('ca
   const c = campOf(req.params.id);
   const idx = attendanceIndex(c);
   const r = currentRoster(c, idx);
-  const threshold = Number(req.body && req.body.threshold ? req.body.threshold : (c.absence_threshold || 3));
+  /* GET 接口没有请求体，阈值覆盖只能从 query 取 */
+  const threshold = Number(req.query.threshold ? req.query.threshold : (c.absence_threshold || 3));
   const rows = r.list.map((m) => {
     const a = absenceOf(c, idx, m.id);
     return { member_id: m.id, name: m.name, student_no: m.student_no, tier: m.signup_tier || m.tier, ...a, level: a.absentDays >= threshold ? 'eliminate' : (a.rate !== null && a.rate < 60 ? 'watch' : 'normal') };
   }).filter((x) => x.level !== 'normal').sort((a, b) => b.absentDays - a.absentDays);
   return ok(res, {
     camp: c.name, threshold, roster: r.ids.length,
+    window: rows.length ? rows[0].window : null,
+    slotCount: rows.length ? rows[0].slotCount : slotListOf(c).length,
+    spanDays: rows.length ? rows[0].spanDays : 0,
+    sundayDays: rows.length ? rows[0].sundayDays : 0,
+    weekdayDays: rows.length ? rows[0].weekdayDays : 0,
     summary: { eliminate: rows.filter((x) => x.level === 'eliminate').length, watch: rows.filter((x) => x.level === 'watch').length },
     total: rows.length,
     list: rows.map((x) => ({ ...x, tierLabel: dict.dictLabel('member_tier', x.tier || ''), student_no: undefined, hasElimination: !!db.get("SELECT id FROM camp_elimination WHERE camp_id=? AND member_id=? AND action='remove' AND status='effect' AND is_deleted=0", [c.id, x.member_id]) })),
@@ -590,14 +639,21 @@ router.get('/camps/:id/fee-audit', auth.authMiddleware, auth.requirePerm('camp:f
     camp: c.name, fee_notice: c.fee_notice,
     expect: Number(expect.toFixed(2)), paid: Number(paid.toFixed(2)), owe: Number((expect - paid).toFixed(2)),
     items: rows.length, people: people.length,
-    paidCount: people.filter((x) => x.status === 'paid').length, owingCount: people.filter((x) => x.owe > 0.01).length,
+    /* paidCount 沿用主题 6 的口径＝已缴「笔数」（前端表头写的就是已缴笔数），
+       按人算的叫 paidPeople，两个概念分开放，避免同名不同义 */
+    paidCount: rows.filter((x) => x.status === 'paid').length,
+    paidPeople: people.filter((x) => x.status === 'paid').length,
+    owingCount: people.filter((x) => x.owe > 0.01).length,
     voucherRate: paidCnt.length ? Number(((withVoucher / paidCnt.length) * 100).toFixed(1)) : null,
     invoiceRate: rows.filter((x) => x.invoice_no).length,
     byItem: [...new Set(rows.map((x) => x.item))].map((it) => {
       const sub = rows.filter((x) => x.item === it);
       return { item: it, people: sub.length, expect: Number(sub.reduce((a, x) => a + Number(x.expect_amount || 0), 0).toFixed(2)), paid: Number(sub.reduce((a, x) => a + Number(x.paid_amount || 0), 0).toFixed(2)) };
     }),
+    /* list 是全量台账（含已缴清的）， owing 才是欠费清单——催办与逐人追缴要用后者，
+       直接拿 list 当欠费清单会把已缴清的人也列进去 */
     list: people.map((x) => ({ ...x, items: undefined, oweLabel: x.owe > 0.01 ? `欠 ${x.owe} 元` : '已缴清' })),
+    owing: people.filter((x) => x.owe > 0.01).map((x) => ({ ...x, items: undefined, oweLabel: `欠 ${x.owe} 元` })),
     detail: rows.map((x) => ({ ...x, statusLabel: dict.dictLabel('camp_fee_status', x.status), methodLabel: x.method ? dict.dictLabel('camp_fee_method', x.method) : null, student_no: undefined })),
   });
 }));
@@ -698,7 +754,7 @@ router.post('/camps/:id/fee-reminders/scan', auth.authMiddleware, auth.requirePe
   }));
   const people = [...new Set(rows.map((x) => x.member_id))];
   audit.log(req.user, 'NOTIFY', 'camp', c.id, { after: { sent, duplicated: dup, people: people.length }, summary: `集训欠费催办 ${sent} 人次` }, req);
-  return ok(res, { targets: rows.length, people: people.length, sent, duplicated: dup });
+  return ok(res, { targets: rows.length, people: people.length, pushed: sent, sent, duplicated: dup });
 }));
 
 /* ============================ ⑥ 留校申请与材料管理（41 楼原文主张） ============================ */
@@ -776,7 +832,8 @@ router.post('/camp-stay-applies/:aid/approve', auth.authMiddleware, auth.require
   const c = campOf(a.camp_id);
   const m = memberOf(a.member_id);
   if (a.status === 'approved') throw new ApiError('该申请已批准，如需变更请先驳回', 40277);
-  const pass = req.body.pass !== false;
+  /* 驳回动作支持 op:'reject'（与前端按钮口径一致）与 pass:false 两种写法 */
+  const pass = !(req.body.pass === false || req.body.op === 'reject');
   if (!pass && !req.body.reason) throw new ApiError('驳回留校申请必须写明原因', 40277);
   if (pass && !a.consent_ref && !req.body.force) throw new ApiError(`${m.name} 未上传家长知情同意书，不能批准留校（确已线下收取请传 force=1 并在 note 说明）`, 40275);
   if (pass && !a.safety_confirm && !req.body.force) throw new ApiError('学生本人安全承诺未勾选，不能批准留校', 40275);
@@ -852,8 +909,8 @@ router.post('/camps/:id/outings', auth.authMiddleware, auth.requirePerm('camp:si
   if (!req.body.destination) throw new ApiError('外出必须填写目的地', 40278);
   if (!req.body.contact || !isPhone(req.body.contact)) throw new ApiError('外出必须留可联系的手机号（contact）', 40278);
   dict.validate('outing_type', req.body.out_type || 'errand');
-  const outAt = req.body.out_at || `${today()} ${hhmm(new Date().toISOString())}`;
-  const back = req.body.expect_back_at || `${outAt.slice(0, 10)} ${c.curfew_time || '22:30'}`;
+  const outAt = dtOf(req.body.out_at);
+  const back = dtOf(req.body.expect_back_at || `${outAt.slice(0, 10)} ${c.curfew_time || '22:30'}`);
   if (back <= outAt) throw new ApiError('预计归寝时间必须晚于外出时间', 40278);
   if (!req.body.safety_confirm) throw new ApiError('请勾选安全确认（本人知晓结伴与紧急联络要求）后再登记外出', 40278);
   const dup = db.get("SELECT id FROM camp_outing WHERE member_id=? AND out_at=? AND is_deleted=0", [mid, outAt]);
@@ -892,15 +949,16 @@ router.post('/camp-outings/:oid/back', auth.authMiddleware, wrap((req, res) => {
   const m = memberOf(o.member_id);
   if (o.status === 'returned') throw new ApiError('该外出已销假，无需重复登记', 40279);
   if (o.member_id !== req.user.memberId && !auth.roleCan(req.user.role, 'camp:ops')) throw new ApiError('只能本人或管理员做归寝登记', 403, 403);
-  const back = req.body.actual_back_at || `${today()} ${hhmm(new Date().toISOString())}`;
+  const back = dtOf(req.body.actual_back_at);
   if (back < o.out_at) throw new ApiError('归寝时间不能早于外出时间', 40278);
   const late = back > o.expect_back_at;
+  const lateHours = hrsDiff(back, o.expect_back_at);
   db.tx(() => {
     db.update('camp_outing', o.id, { status: 'returned', actual_back_at: back, note: req.body.note || o.note }, req.user);
     if (late) db.insert('camp_safety_report', {
-      camp_id: c.id, member_id: m.id, report_type: 'outing', occur_date: back.slice(0, 10), occur_time: hhmm(back),
-      place: o.destination, contact: o.contact, content: `${m.name} 外出 ${o.expect_back_at} 应归，实际 ${back} 归寝，超时 ${Math.round((toMin(hhmm(back)) - toMin(hhmm(o.expect_back_at))) / 60 * 10) / 10} 小时。说明：${req.body.note || '未说明'}`,
-      risk_level: (toMin(hhmm(back)) - toMin(hhmm(o.expect_back_at))) > 120 ? 'mid' : 'low', status: 'confirmed', handler: req.user.name, handled_at: now(), handle_note: '归寝超时自动入安全台账',
+      camp_id: c.id, member_id: m.id, report_type: 'outing', occur_date: back.slice(0, 10), occur_time: timeOf(back),
+      place: o.destination, contact: o.contact, content: `${m.name} 外出 ${o.expect_back_at} 应归，实际 ${back} 归寝，超时 ${lateHours} 小时。说明：${req.body.note || '未说明'}`,
+      risk_level: lateHours > 2 ? 'mid' : 'low', status: 'confirmed', handler: req.user.name, handled_at: now(), handle_note: '归寝超时自动入安全台账',
     }, req.user);
   });
   if (late) notify.pushToRoles({ roles: ['president', 'coach', 'director'], title: `归寝超时：${c.name}`, content: `${m.name} 应于 ${o.expect_back_at} 归寝，实际 ${back}。已写入安全台账。`, msgType: 'camp', bizRef: `outing:${o.id}`, sender: req.user.name });
@@ -910,10 +968,12 @@ router.post('/camp-outings/:oid/back', auth.authMiddleware, wrap((req, res) => {
 /** 逾期扫描（幂等）：过预计归寝时间仍未销假 → overdue + 预警，可挂外部 cron（3/35 楼） */
 router.get('/camps/:id/outings/overdue', auth.authMiddleware, auth.requirePerm('camp:read'), wrap((req, res) => {
   const c = campOf(req.params.id);
-  const stamp = `${today()} ${hhmm(new Date().toISOString())}`;
+  const stamp = dtOf();
+  /* 未归口径：status='out' 是还没销假，'overdue' 是此前某次扫描已标记过——
+     两种都属于「到点没回」，只查 out 会让上一轮标过的记录从清单里消失，预警反而漏人 */
   const rows = db.all(`SELECT o.*, m.name, m.student_no, m.grade FROM camp_outing o JOIN mem_member m ON m.id=o.member_id AND m.is_deleted=0
-      WHERE o.camp_id=? AND o.status='out' AND o.expect_back_at<? AND o.is_deleted=0 ORDER BY o.expect_back_at`, [c.id, stamp]);
-  const list = rows.map((x) => ({ id: x.id, member_id: x.member_id, name: x.name, out_at: x.out_at, expect_back_at: x.expect_back_at, destination: x.destination, contact: x.contact, overdueHours: Math.round((Date.parse(x.expect_back_at) - Date.parse(stamp)) / 36e5 * -10) / 10 }));
+      WHERE o.camp_id=? AND o.status IN ('out','overdue') AND o.expect_back_at<? AND o.is_deleted=0 ORDER BY o.expect_back_at`, [c.id, stamp]);
+  const list = rows.map((x) => ({ id: x.id, member_id: x.member_id, name: x.name, out_at: x.out_at, expect_back_at: x.expect_back_at, destination: x.destination, contact: x.contact, overdueHours: hrsDiff(stamp, x.expect_back_at) }));
   if (req.query.mark === '1' && auth.roleCan(req.user.role, 'camp:ops')) {
     db.tx(() => list.forEach((x) => {
       db.update('camp_outing', x.id, { status: 'overdue' }, req.user);
@@ -953,7 +1013,7 @@ router.post('/camp-blacklist', auth.authMiddleware, auth.requirePerm('camp:read'
   const level = req.body.level || 'warn';
   dict.validate('blacklist_level', level);
   dict.validate('blacklist_source', req.body.source || 'absence');
-  if (level === 'block' && !auth.roleCan(req.user.role, 'camp:ops')) throw new ApiError('「限制报名」级别需要 camp:ops 权限，请先以 warn 记录', 40282, 403);
+  if (level === 'block' && !auth.roleCan(req.user.role, 'camp:ops')) throw new ApiError('「限制报名」级别需要 camp:ops 权限，请先以 warn 记录', 403, 403);
   const dup = db.get("SELECT id FROM camp_blacklist WHERE member_id=? AND status='active' AND level=? AND is_deleted=0", [m.id, level]);
   if (dup) throw new ApiError(`${m.name} 已有一条生效中的「${dict.dictLabel('blacklist_level', level)}」记录，请先解除再新增`, 40282);
   const id = db.insert('camp_blacklist', {
@@ -970,15 +1030,17 @@ router.post('/camp-blacklist', auth.authMiddleware, auth.requirePerm('camp:read'
 router.post('/camp-blacklist/:bid/release', auth.authMiddleware, auth.requirePerm('camp:ops'), wrap((req, res) => {
   const b = one(db.get('SELECT * FROM camp_blacklist WHERE id=? AND is_deleted=0', [req.params.bid]), '记录不存在');
   if (b.status === 'released') throw new ApiError('该限制已解除，无需重复操作', 40281);
-  required(req.body, ['note']);
+  /* 解除说明允许 note / release_note 两种写法（表字段就叫 release_note，前端表单也常按字段名提交） */
+  const rnote = req.body.note || req.body.release_note;
+  if (!rnote) throw new ApiError('缺少必填字段：note', 40001);
   const m = memberOf(b.member_id);
   db.tx(() => {
-    db.update('camp_blacklist', b.id, { status: 'released', release_note: req.body.note, released_by: req.user.name, released_at: now() }, req.user);
+    db.update('camp_blacklist', b.id, { status: 'released', release_note: rnote, released_by: req.user.name, released_at: now() }, req.user);
     /* 解除 block 时把因此被取消的多校赛报名重新置为待确认 */
     db.all("SELECT g.id FROM ms_registration g JOIN ms_round r ON r.id=g.round_id WHERE g.member_id=? AND g.status='cancelled' AND g.is_deleted=0", [m.id])
-      .forEach((g) => db.update('ms_registration', g.id, { status: 'pending', note: `限制解除后恢复待确认（${req.body.note}）` }, req.user));
+      .forEach((g) => db.update('ms_registration', g.id, { status: 'pending', note: `限制解除后恢复待确认（${rnote}）` }, req.user));
   });
-  notify.push({ memberIds: [m.id], title: '报名限制已解除', content: `原因说明：${req.body.note}。你现在可以正常报名集训与多校赛。`, msgType: 'camp', bizRef: `blacklist:${b.id}`, sender: req.user.name });
+  notify.push({ memberIds: [m.id], title: '报名限制已解除', content: `原因说明：${rnote}。你现在可以正常报名集训与多校赛。`, msgType: 'camp', bizRef: `blacklist:${b.id}`, sender: req.user.name });
   audit.log(req.user, 'UPDATE', 'camp', b.camp_id, { after: { blacklist: b.id, member: m.name }, summary: `解除报名限制：${m.name}` }, req);
   return ok(res, { id: b.id, status: 'released' });
 }));
@@ -1025,7 +1087,8 @@ router.post('/camps/:id/mentor-slots', auth.authMiddleware, auth.requirePerm('ca
   if (c.start_date && c.end_date && (req.body.slot_date < c.start_date || req.body.slot_date > c.end_date)) throw new ApiError('排班日期不在营期范围内', 40283);
   const start = hhmm(req.body.start_time || '14:00'); const end = hhmm(req.body.end_time || '16:00');
   if (toMin(end) <= toMin(start)) throw new ApiError('结束时间必须晚于开始时间', 40283);
-  const clash = db.all('SELECT * FROM camp_mentor_slot WHERE camp_id=? AND slot_date=? AND is_deleted=0', [c.id])
+  /* 原来第二个占位符没传值，slot_date 绑成了 undefined，查不到任何记录，重叠检测形同虚设 */
+  const clash = db.all("SELECT * FROM camp_mentor_slot WHERE camp_id=? AND slot_date=? AND status<>'cancelled' AND is_deleted=0 ORDER BY start_time", [c.id, req.body.slot_date])
     .find((x) => toMin(hhmm(x.start_time)) < toMin(end) && toMin(start) < toMin(hhmm(x.end_time)) && Number(x.staff_member_id) === Number(st.id));
   if (clash) throw new ApiError(`${st.name} 在 ${req.body.slot_date} ${hhmm(clash.start_time)}-${hhmm(clash.end_time)} 已有排班（时段重叠）`, 40283);
   if (req.body.target_tier) dict.validate('member_tier', req.body.target_tier);
@@ -1069,8 +1132,14 @@ router.get('/camps/:id/mentor-logs', auth.authMiddleware, auth.requirePerm('camp
 
 router.post('/camps/:id/mentor-logs', auth.authMiddleware, auth.requirePerm('camp:update'), wrap((req, res) => {
   const c = campOf(req.params.id);
-  required(req.body, ['staff_member_id', 'content']);
-  const st = memberOf(req.body.staff_member_id);
+  required(req.body, ['content']);
+  /* 前端的主流程是「在某条排班下面补一条指导记录」，导师应能从排班带出；
+     原来把 staff_member_id 设成必填，同一条记录要填两遍，还容易和排班里的导师打架 */
+  const slot = req.body.slot_id ? one(db.get('SELECT * FROM camp_mentor_slot WHERE id=? AND is_deleted=0', [req.body.slot_id]), '排班不存在') : null;
+  if (slot && Number(slot.camp_id) !== Number(c.id)) throw new ApiError('该排班不属于本营期', 40283);
+  const staffId = req.body.staff_member_id || (slot && slot.staff_member_id);
+  if (!staffId) throw new ApiError('缺少必填字段：staff_member_id（或传 slot_id 由排班带出指导导师）', 40001);
+  const st = memberOf(staffId);
   dict.validate('mentor_mode', req.body.mode || 'group');
   if (req.body.mode === 'personal' && !req.body.member_id) throw new ApiError('一对一指导必须指定学员', 40284);
   if (req.body.member_id) memberOf(req.body.member_id);
@@ -1147,7 +1216,7 @@ router.post('/camps/:id/entry-tests', auth.authMiddleware, auth.requirePerm('cam
   });
   if (!cleaned.length) throw new ApiError('入营测试录入失败：' + (errors[0] ? errors[0].msg : '无有效数据'), 40285);
   const sorted = cleaned.slice().sort((a, b) => b.score - a.score);
-  let created = 0; let updated = 0;
+  const created = []; const updated = [];
   db.tx(() => {
     sorted.forEach((x, i) => {
       const suggest = x.score >= 85 ? 'main' : (x.score >= 70 ? 'second' : (x.score >= 55 ? 'backup' : 'rookie'));
@@ -1156,10 +1225,11 @@ router.post('/camps/:id/entry-tests', auth.authMiddleware, auth.requirePerm('cam
         camp_id: c.id, member_id: x.member_id, test_name: testName, score: x.score, rank_in_camp: i + 1,
         tier_suggest: x.tier_suggest || suggest, source: x.source || 'manual', tested_at: x.tested_at || today(), note: x.note || null,
       };
-      if (dup) { db.update('camp_entry_test', dup.id, data, req.user); updated += 1; } else { db.insert('camp_entry_test', data, req.user); created += 1; }
+      /* created/updated 统一返回 id 数组（与缴费登记、补题生成口径一致），前端录完能直接定位到行 */
+      if (dup) { db.update('camp_entry_test', dup.id, data, req.user); updated.push(dup.id); } else created.push(db.insert('camp_entry_test', data, req.user));
     });
   });
-  audit.log(req.user, 'CREATE', 'camp', c.id, { after: { created, updated, testName }, summary: `录入入营测试 ${created + updated} 人（${testName}）` }, req);
+  audit.log(req.user, 'CREATE', 'camp', c.id, { after: { created: created.length, updated: updated.length, testName }, summary: `录入入营测试 ${created.length + updated.length} 人（${testName}）` }, req);
   return ok(res, { created, updated, errors, testName, top: sorted.slice(0, 3).map((x) => ({ name: x.name, score: x.score })) });
 }));
 
@@ -1212,7 +1282,7 @@ router.post('/camps/:id/team-rules', auth.authMiddleware, auth.requirePerm('camp
     version, active: 1, note: req.body.note || null,
   }, req.user);
   audit.log(req.user, 'CREATE', 'camp', c.id, { after: { rule: id, mode: req.body.rule_mode || 'snake', size, version }, summary: `配置分组规则 v${version}（${dict.dictLabel('team_rule_mode', req.body.rule_mode || 'snake')}）` }, req);
-  return ok(res, { id, version, active: 1 });
+  return ok(res, { id, version, active: 1, rule_mode: req.body.rule_mode || 'snake', team_size: size, max_teams: Number(req.body.max_teams || 0), seed_field: req.body.seed_field || 'entry_test' });
 }));
 
 /** 分组预览：按规则算一遍但完全不落库，教练确认后再 apply */
@@ -1323,14 +1393,16 @@ router.get('/camps/:id/daily-reports', auth.authMiddleware, auth.requirePerm('ca
 /** 生成当日日报（自动汇总考勤/交题/补题/名单变动/外出，只算不调用外部服务） */
 router.post('/camps/:id/daily-reports/generate', auth.authMiddleware, auth.requirePerm('camp:update'), wrap((req, res) => {
   const c = campOf(req.params.id);
-  const date = req.body.report_date || today();
+  /* 日期入参统一按 date 取，report_date 作为别名保留：
+     原来只认 report_date，传 date 会被静默忽略并按今天生成，前两条断言只是碰巧撞上「晚于结营」才没暴露 */
+  const date = req.body.date || req.body.report_date || today();
   if (!isDate(date)) throw new ApiError('日报日期格式应为 YYYY-MM-DD', 40290);
   if (c.start_date && date < c.start_date) throw new ApiError('日报日期早于开营日期', 40290);
   if (c.end_date && date > c.end_date) throw new ApiError('日报日期晚于结营日期', 40290);
   const idx = attendanceIndex(c);
   const r = currentRoster(c, idx);
   if (!r.ids.length) throw new ApiError('当前名单为空，无法生成日报', 40265);
-  const slots = db.jsonCol(c, 'checkin_slots', ['morning', 'afternoon', 'evening']);
+  const slots = slotListOf(c);
   const per = r.list.map((m) => {
     const cells = slots.map((slot) => {
       const st = idx.map.get(`${m.id}|${date}|${slot}`);
@@ -1392,7 +1464,10 @@ router.post('/camps/:id/daily-reports/generate', auth.authMiddleware, auth.requi
   let id;
   db.tx(() => {
     if (exist) {
-      if (exist.status === 'published' && !req.body.force) throw new ApiError('该日日报已发布，重新生成会覆盖，请传 force=1', 40288);
+      /* 同一天的日报重新生成一律要 force：正文之外还带人工填的亮点/问题，静默覆盖会吃掉别人写的内容 */
+      if (!req.body.force) throw new ApiError(exist.status === 'published'
+        ? '该日日报已发布，重新生成会覆盖，请传 force=1'
+        : '该日日报已生成过，重新生成会覆盖已有草稿，请传 force=1', 40288);
       db.update('camp_daily_report', exist.id, data, req.user); id = exist.id;
     } else id = db.insert('camp_daily_report', data, req.user);
   });
@@ -1420,7 +1495,7 @@ router.get('/camps/:id/dashboard', auth.authMiddleware, auth.requirePerm('camp:r
   const c = campOf(req.params.id);
   const idx = attendanceIndex(c);
   const r = currentRoster(c, idx);
-  const slots = db.jsonCol(c, 'checkin_slots', ['morning', 'afternoon', 'evening']);
+  const slots = slotListOf(c);
   const dates = [];
   if (c.start_date) for (let d = c.start_date; d <= (today() < c.end_date ? today() : c.end_date) && dates.length < 120; d = dayPlus(d, 1)) dates.push(d);
   const trend = dates.filter((d) => new Date(`${d}T00:00:00`).getDay() !== 0).map((d) => {
@@ -1482,24 +1557,58 @@ router.get('/camps/:id/ops-summary', auth.authMiddleware, auth.requirePerm('camp
   const idx = attendanceIndex(c);
   const r = currentRoster(c, idx);
   const lock = r.lock;
+  /* 阶段三档统一口径：本营没发生过＝未做；发生过但还有没闭环的待办＝进行中；没有待办＝已完成。
+     原来只给第①项带了 stage（还是个字典码），首屏其余 14 项前端没法标进度 */
+  const stage = (done, open) => (!done ? '未做' : (open ? '进行中' : '已完成'));
+  const lockCnt = cnt('SELECT COUNT(*) AS c FROM camp_roster_lock WHERE camp_id=? AND is_deleted=0', [c.id]);
+  const chgCnt = cnt('SELECT COUNT(*) AS c FROM camp_roster_change WHERE camp_id=? AND is_deleted=0', [c.id]);
+  const chgPend = cnt("SELECT COUNT(*) AS c FROM camp_roster_change WHERE camp_id=? AND approve_status IN ('pending','half') AND is_deleted=0", [c.id]);
+  const alertCnt = r.ids.filter((mid) => absenceOf(c, idx, mid).absentDays >= Number(c.absence_threshold || 3)).length;
+  const elimCnt = cnt('SELECT COUNT(*) AS c FROM camp_elimination WHERE camp_id=? AND is_deleted=0', [c.id]);
+  /* 入营确认状态没有单独字段：approved 但 confirmed_at 为空即为「尚未确认」 */
+  const confPend = cnt("SELECT COUNT(*) AS c FROM camp_signup WHERE camp_id=? AND status='approved' AND confirmed_at IS NULL AND is_deleted=0", [c.id]);
+  const autoRel = cnt('SELECT COUNT(*) AS c FROM camp_signup WHERE camp_id=? AND auto_released=1 AND is_deleted=0', [c.id]);
+  const planCnt = cnt('SELECT COUNT(*) AS c FROM camp_fee_plan WHERE camp_id=? AND is_deleted=0', [c.id]);
+  const payCnt = cnt('SELECT COUNT(*) AS c FROM camp_fee_payment WHERE camp_id=? AND is_deleted=0', [c.id]);
+  const payOwe = cnt("SELECT COUNT(*) AS c FROM camp_fee_payment WHERE camp_id=? AND status IN ('unpaid','partial') AND is_deleted=0", [c.id]);
+  const stayCnt = cnt('SELECT COUNT(*) AS c FROM camp_stay_apply WHERE camp_id=? AND is_deleted=0', [c.id]);
+  const stayPend = cnt("SELECT COUNT(*) AS c FROM camp_stay_apply WHERE camp_id=? AND status='pending' AND is_deleted=0", [c.id]);
+  const outCnt = cnt('SELECT COUNT(*) AS c FROM camp_outing WHERE camp_id=? AND is_deleted=0', [c.id]);
+  const outOpen = cnt("SELECT COUNT(*) AS c FROM camp_outing WHERE camp_id=? AND status IN ('out','overdue') AND is_deleted=0", [c.id]);
+  const blCnt = cnt("SELECT COUNT(*) AS c FROM camp_blacklist b JOIN camp_signup s ON s.member_id=b.member_id WHERE s.camp_id=? AND b.status='active' AND b.is_deleted=0", [c.id]);
+  const blBlock = cnt("SELECT COUNT(*) AS c FROM camp_blacklist b JOIN camp_signup s ON s.member_id=b.member_id WHERE s.camp_id=? AND b.status='active' AND b.level='block' AND b.is_deleted=0", [c.id]);
+  const slotCnt = cnt('SELECT COUNT(*) AS c FROM camp_mentor_slot WHERE camp_id=? AND is_deleted=0', [c.id]);
+  const logCnt = cnt('SELECT COUNT(*) AS c FROM camp_mentor_log WHERE camp_id=? AND is_deleted=0', [c.id]);
+  const unguided = cnt("SELECT COUNT(*) AS c FROM camp_signup s WHERE s.camp_id=? AND s.status='approved' AND s.is_deleted=0 AND NOT EXISTS (SELECT 1 FROM camp_mentor_log l WHERE l.camp_id=? AND l.member_id=s.member_id AND l.is_deleted=0)", [c.id, c.id]);
+  const testCnt = cnt('SELECT COUNT(*) AS c FROM camp_entry_test WHERE camp_id=? AND is_deleted=0', [c.id]);
+  const ruleCnt = cnt('SELECT COUNT(*) AS c FROM camp_team_rule WHERE camp_id=? AND is_deleted=0', [c.id]);
+  const teamCnt = cnt("SELECT COUNT(*) AS c FROM team_team WHERE camp_id=? AND team_type='camp' AND is_deleted=0", [c.id]);
+  const repCnt = cnt('SELECT COUNT(*) AS c FROM camp_daily_report WHERE camp_id=? AND is_deleted=0', [c.id]);
+  const repPub = cnt("SELECT COUNT(*) AS c FROM camp_daily_report WHERE camp_id=? AND status='published' AND is_deleted=0", [c.id]);
+  const msRoundCnt = cnt('SELECT COUNT(*) AS c FROM ms_round WHERE camp_id=? AND is_deleted=0', [c.id]);
+  const msOpenCnt = cnt("SELECT COUNT(*) AS c FROM ms_round WHERE camp_id=? AND status<>'archived' AND is_deleted=0", [c.id]);
+  const msResCnt = cnt('SELECT COUNT(*) AS c FROM ms_result x JOIN ms_round d ON d.id=x.round_id WHERE d.camp_id=? AND x.is_deleted=0', [c.id]);
+  const mkCnt = cnt('SELECT COUNT(*) AS c FROM ms_makeup WHERE camp_id=? AND is_deleted=0', [c.id]);
+  const mkOpenCnt = cnt("SELECT COUNT(*) AS c FROM ms_makeup WHERE camp_id=? AND status<>'verified' AND is_deleted=0", [c.id]);
+  const mkVerCnt = cnt("SELECT COUNT(*) AS c FROM ms_makeup WHERE camp_id=? AND status='verified' AND is_deleted=0", [c.id]);
   return ok(res, {
     camp: { id: c.id, name: c.name, typeLabel: dict.dictLabel('camp_type', c.camp_type), status: c.status, roster_status: c.roster_status, public_days: Number(c.roster_public_days || 3), threshold: Number(c.absence_threshold || 3), curfew: c.curfew_time, stay_required: Number(c.stay_required || 0) },
     items: [
-      { no: '①', name: '名单公示与锁定', count: cnt('SELECT COUNT(*) AS c FROM camp_roster_lock WHERE camp_id=? AND is_deleted=0', [c.id]), stage: c.roster_status, ok: !!lock, note: lock ? `第 ${lock.lock_no} 轮已锁定（${lock.member_count} 人）` : '尚未锁定' },
-      { no: '②', name: '锁定后变更审批', count: cnt('SELECT COUNT(*) AS c FROM camp_roster_change WHERE camp_id=? AND is_deleted=0', [c.id]), ok: true, note: `待签 ${cnt("SELECT COUNT(*) AS c FROM camp_roster_change WHERE camp_id=? AND approve_status IN ('pending','half') AND is_deleted=0", [c.id])} 单` },
-      { no: '③', name: '缺勤预警', count: r.ids.filter((mid) => absenceOf(c, idx, mid).absentDays >= Number(c.absence_threshold || 3)).length, ok: true, note: `阈值 ${c.absence_threshold || 3} 天` },
-      { no: '④', name: '淘汰与候补补录', count: cnt('SELECT COUNT(*) AS c FROM camp_elimination WHERE camp_id=? AND is_deleted=0', [c.id]), ok: true },
-      { no: '⑤', name: '入营确认逾期释放', count: cnt('SELECT COUNT(*) AS c FROM camp_signup WHERE camp_id=? AND auto_released=1 AND is_deleted=0', [c.id]), ok: true },
-      { no: '⑥', name: '费用标准与台账', count: cnt('SELECT COUNT(*) AS c FROM camp_fee_plan WHERE camp_id=? AND is_deleted=0', [c.id]), ok: cnt('SELECT COUNT(*) AS c FROM camp_fee_plan WHERE camp_id=? AND is_deleted=0', [c.id]) > 0, note: `缴费记录 ${cnt('SELECT COUNT(*) AS c FROM camp_fee_payment WHERE camp_id=? AND is_deleted=0', [c.id])} 条` },
-      { no: '⑦', name: '留校申请', count: cnt('SELECT COUNT(*) AS c FROM camp_stay_apply WHERE camp_id=? AND is_deleted=0', [c.id]), ok: true, note: `待审 ${cnt("SELECT COUNT(*) AS c FROM camp_stay_apply WHERE camp_id=? AND status='pending' AND is_deleted=0", [c.id])} 份` },
-      { no: '⑧', name: '外出与归寝', count: cnt('SELECT COUNT(*) AS c FROM camp_outing WHERE camp_id=? AND is_deleted=0', [c.id]), ok: true, note: `未归 ${cnt("SELECT COUNT(*) AS c FROM camp_outing WHERE camp_id=? AND status IN ('out','overdue') AND is_deleted=0", [c.id])} 人` },
-      { no: '⑨', name: '报名限制名单', count: cnt("SELECT COUNT(*) AS c FROM camp_blacklist b JOIN camp_signup s ON s.member_id=b.member_id WHERE s.camp_id=? AND b.status='active' AND b.is_deleted=0", [c.id]), ok: true },
-      { no: '⑩', name: '导师排班与指导记录', count: cnt('SELECT COUNT(*) AS c FROM camp_mentor_log WHERE camp_id=? AND is_deleted=0', [c.id]), ok: true, note: `排班 ${cnt('SELECT COUNT(*) AS c FROM camp_mentor_slot WHERE camp_id=? AND is_deleted=0', [c.id])} 段` },
-      { no: '⑪', name: '入营测试', count: cnt('SELECT COUNT(*) AS c FROM camp_entry_test WHERE camp_id=? AND is_deleted=0', [c.id]), ok: cnt('SELECT COUNT(*) AS c FROM camp_entry_test WHERE camp_id=? AND is_deleted=0', [c.id]) > 0 },
-      { no: '⑫', name: '分组规则与结果', count: cnt("SELECT COUNT(*) AS c FROM team_team WHERE camp_id=? AND team_type='camp' AND is_deleted=0", [c.id]), ok: true, note: `规则 ${cnt('SELECT COUNT(*) AS c FROM camp_team_rule WHERE camp_id=? AND is_deleted=0', [c.id])} 版` },
-      { no: '⑬', name: '每日一报', count: cnt('SELECT COUNT(*) AS c FROM camp_daily_report WHERE camp_id=? AND is_deleted=0', [c.id]), ok: cnt("SELECT COUNT(*) AS c FROM camp_daily_report WHERE camp_id=? AND status='published' AND is_deleted=0", [c.id]) > 0, note: `已发布 ${cnt("SELECT COUNT(*) AS c FROM camp_daily_report WHERE camp_id=? AND status='published' AND is_deleted=0", [c.id])} 份` },
-      { no: '⑭', name: '多校联赛（本营）', count: cnt('SELECT COUNT(*) AS c FROM ms_round WHERE camp_id=? AND is_deleted=0', [c.id]), ok: true, note: `成绩 ${cnt('SELECT COUNT(*) AS c FROM ms_result x JOIN ms_round d ON d.id=x.round_id WHERE d.camp_id=? AND x.is_deleted=0', [c.id])} 条` },
-      { no: '⑮', name: '补题闭环（本营）', count: cnt('SELECT COUNT(*) AS c FROM ms_makeup WHERE camp_id=? AND is_deleted=0', [c.id]), ok: cnt('SELECT COUNT(*) AS c FROM ms_makeup WHERE camp_id=? AND is_deleted=0', [c.id]) > 0, note: `已核验 ${cnt("SELECT COUNT(*) AS c FROM ms_makeup WHERE camp_id=? AND status='verified' AND is_deleted=0", [c.id])} 条` },
+      { no: '①', name: '名单公示与锁定', count: lockCnt, stage: stage(lockCnt > 0, !lock), stageCode: c.roster_status, ok: !!lock, note: lock ? `第 ${lock.lock_no} 轮已锁定（${lock.member_count} 人）` : '尚未锁定' },
+      { no: '②', name: '锁定后变更审批', count: chgCnt, stage: stage(chgCnt > 0, chgPend > 0), ok: true, note: `待签 ${chgPend} 单` },
+      { no: '③', name: '缺勤预警', count: alertCnt, stage: stage(r.ids.length > 0, alertCnt > 0), ok: true, note: `阈值 ${c.absence_threshold || 3} 天，达线 ${alertCnt} 人` },
+      { no: '④', name: '淘汰与候补补录', count: elimCnt, stage: stage(elimCnt > 0, chgPend > 0), ok: true, note: elimCnt ? `累计调整 ${elimCnt} 次` : '尚无调整' },
+      { no: '⑤', name: '入营确认逾期释放', count: autoRel, stage: stage(autoRel > 0, confPend > 0), ok: true, note: `仍有 ${confPend} 人未确认` },
+      { no: '⑥', name: '费用标准与台账', count: planCnt, stage: stage(planCnt > 0, payOwe > 0), ok: planCnt > 0, note: `缴费记录 ${payCnt} 条，欠费 ${payOwe} 条` },
+      { no: '⑦', name: '留校申请', count: stayCnt, stage: stage(stayCnt > 0, stayPend > 0), ok: true, note: `待审 ${stayPend} 份` },
+      { no: '⑧', name: '外出与归寝', count: outCnt, stage: stage(outCnt > 0, outOpen > 0), ok: true, note: `未归 ${outOpen} 人` },
+      { no: '⑨', name: '报名限制名单', count: blCnt, stage: stage(blCnt > 0, blBlock > 0), ok: true, note: blBlock ? `其中限制报名 ${blBlock} 人` : '无 block 级' },
+      { no: '⑩', name: '导师排班与指导记录', count: logCnt, stage: stage(slotCnt > 0 || logCnt > 0, unguided > 0), ok: true, note: `排班 ${slotCnt} 段，未被指导 ${unguided} 人` },
+      { no: '⑪', name: '入营测试', count: testCnt, stage: stage(testCnt > 0, false), ok: testCnt > 0, note: testCnt ? '成绩与梯队建议已入库' : '尚未录入' },
+      { no: '⑫', name: '分组规则与结果', count: teamCnt, stage: stage(ruleCnt > 0 || teamCnt > 0, ruleCnt > 0 && teamCnt === 0), ok: true, note: `规则 ${ruleCnt} 版，分组 ${teamCnt} 组` },
+      { no: '⑬', name: '每日一报', count: repCnt, stage: stage(repCnt > 0, repCnt > repPub), ok: repPub > 0, note: `已发布 ${repPub} 份` },
+      { no: '⑭', name: '多校联赛（本营）', count: msRoundCnt, stage: stage(msRoundCnt > 0, msOpenCnt > 0), ok: true, note: `成绩 ${msResCnt} 条，未归档 ${msOpenCnt} 场` },
+      { no: '⑮', name: '补题闭环（本营）', count: mkCnt, stage: stage(mkCnt > 0, mkOpenCnt > 0), ok: mkCnt > 0 && mkOpenCnt === 0, note: `已核验 ${mkVerCnt} 条，未闭环 ${mkOpenCnt} 条` },
     ],
   });
 }));

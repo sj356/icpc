@@ -28,6 +28,22 @@ const router = express.Router();
 const today = () => new Date().toISOString().slice(0, 10);
 const now = regflow.now;
 const dayPlus = (base, n) => new Date(Date.parse(base) + n * 864e5).toISOString().slice(0, 10);
+/**
+ * 日期必须既是 YYYY-MM-DD 形态、又是真实存在的日历日。
+ * 只查正则会放过 2026-13-45 这种「数字合法、日期非法」的值，
+ * 这类值一旦落库，后续排序、逾期扫描与 dayPlus 计算全部失真。
+ */
+function validDate(s) {
+  const str = String(s === undefined || s === null ? '' : s).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
+  const d = new Date(`${str}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === str;
+}
+/** 校验入参日期，非法统一抛 40246（日期类业务码） */
+function dateField(value, label) {
+  if (value === undefined || value === null || value === '') return;
+  if (!validDate(value)) throw new ApiError(`${label}应为真实存在的日期（YYYY-MM-DD），当前收到「${value}」`, 40246);
+}
 const seriesOf = (id) => one(db.get('SELECT * FROM ms_series WHERE id=? AND is_deleted=0', [id]), '联赛系列不存在');
 const roundOf = (id) => one(db.get('SELECT * FROM ms_round WHERE id=? AND is_deleted=0', [id]), '场次不存在');
 const noField = (data) => { if (!Object.keys(data).length) throw new ApiError('没有需要更新的字段', 40001); };
@@ -215,6 +231,8 @@ function oEnd0(o) { const s = (o.start_time ? String(o.start_time).slice(0, 5) :
 router.post('/ms/series/:sid/rounds', auth.authMiddleware, auth.requirePerm('ms:manage'), wrap((req, res) => {
   const s = seriesOf(req.params.sid);
   required(req.body, ['contest_date']);
+  dateField(req.body.contest_date, '开赛日期');
+  dateField(req.body.reg_deadline, '报名截止日期');
   const roundNo = Number(req.body.round_no || 0) || (Number(db.value('SELECT COALESCE(MAX(round_no),0) AS m FROM ms_round WHERE series_id=? AND is_deleted=0', [s.id]) || 0) + 1);
   if (db.get('SELECT id FROM ms_round WHERE series_id=? AND round_no=? AND is_deleted=0', [s.id, roundNo])) throw new ApiError(`该系列第 ${roundNo} 场已存在，请改场次编号`, 40234);
   if (req.body.platform) dict.validate('ms_platform', req.body.platform);
@@ -285,6 +303,8 @@ router.patch('/ms/rounds/:rid', auth.authMiddleware, auth.requirePerm('ms:manage
   if (data.platform) dict.validate('ms_platform', data.platform);
   if (data.need_account !== undefined) data.need_account = data.need_account ? 1 : 0;
   if (data.rank_locked !== undefined) data.rank_locked = data.rank_locked ? 1 : 0;
+  dateField(data.contest_date, '开赛日期');
+  dateField(data.reg_deadline, '报名截止日期');
   if (data.contest_date && data.reg_deadline && data.reg_deadline > data.contest_date) throw new ApiError('报名截止不能晚于开赛日期', 40237);
   noField(data);
   const merged = { ...r, ...data };
@@ -542,8 +562,9 @@ router.post('/ms/rounds/:rid/registrations/auto-release', auth.authMiddleware, a
     const slots = Math.max(released.length, req.body.limit ? Number(req.body.limit) : 0);
     backupIds.slice(0, slots).forEach((mid) => {
       const id = db.insert('ms_registration', {
-        round_id: r.id, member_id: mid, handle: handleOf(mid, platformOf(r)), status: 'pending', via: 'manual',
-        note: '候补顺位递补，待确认',
+        round_id: r.id, member_id: mid, handle: handleOf(mid, platformOf(r)), status: 'confirmed', via: 'manual',
+        confirmed_at: now(),
+        note: '候补顺位递补（名额释放后自动占位）',
       }, req.user);
       promoted.push({ id, member_id: mid });
       notify.push({ memberIds: [mid], title: '候补递补：请确认参赛', content: `有人释放名额，你已被递补进 ${db.value('SELECT name FROM ms_series WHERE id=?', [r.series_id])} 第 ${r.round_no} 场报名，请在 ${deadline} 前确认。`, msgType: 'contest', bizRef: `ms_round:${r.id}`, sender: req.user.name });
@@ -727,9 +748,15 @@ router.post('/ms/rounds/:rid/results/import', auth.authMiddleware, auth.requireP
           const solved = /^(ac|✓|通过|ok)/i.test(v) || /^1(\D|$)/.test(v);
           const attempts = (String(v).match(/\d+/) || [solved ? 1 : 0])[0];
           const status = solved ? 'ac' : (/tle/i.test(v) ? 'tle' : /mle/i.test(v) ? 'mle' : /re\b/i.test(v) ? 're' : /ce/i.test(v) ? 'ce' : (/^-|未提交|none/i.test(v) ? 'none' : 'wa'));
-          const ex = db.get('SELECT id FROM ms_solve WHERE round_id=? AND member_id=? AND prob_code=?', [r.id, hit.member.id, pc.h.toUpperCase()]);
+          const ex = db.get('SELECT id, prob_title FROM ms_solve WHERE round_id=? AND member_id=? AND prob_code=?', [r.id, hit.member.id, pc.h.toUpperCase()]);
+          /* 标题以「本场该题号」的历史明细为准回捞：full 模式会先软删再重写，
+             若只认当前行，一次重导就会把种子/人工补录的题目标题清空，补题项连带失去标题 */
+          const keepTitle = (ex && ex.prob_title)
+            || db.value("SELECT prob_title FROM ms_solve WHERE round_id=? AND prob_code=? AND prob_title IS NOT NULL AND prob_title<>'' ORDER BY id DESC LIMIT 1", [r.id, pc.h.toUpperCase()])
+            || null;
           const row = {
-            round_id: r.id, member_id: hit.member.id, prob_code: pc.h.toUpperCase(), prob_title: null,
+            round_id: r.id, member_id: hit.member.id, prob_code: pc.h.toUpperCase(),
+            prob_title: keepTitle,
             status: solved ? 'ac' : (status === 'none' ? 'none' : status), attempts: Number(attempts) || 0,
             first_ac_time_min: solved ? (Number(String(v).match(/(\d+):(\d+)/) ? Number(v.split(':')[0]) : null)) : null,
             is_solved: solved ? 1 : 0, batch_id: batchId,
@@ -830,7 +857,7 @@ router.get('/ms/rounds/:rid/solves', auth.authMiddleware, auth.requirePerm('ms:r
       unsolved: sub.filter((x) => !Number(x.is_solved)).length,
     };
   });
-  return ok(res, { round: { id: r.id, round_no: r.round_no, problem_count: r.problem_count }, codes, total: rows.length, byCode, matrix: matrix.sort((a, b) => b.solved - a.solved) });
+  return ok(res, { round: { id: r.id, round_no: r.round_no, problem_count: r.problem_count }, codes, total: rows.length, byCode, rows, matrix: matrix.sort((a, b) => b.solved - a.solved) });
 }));
 
 /** 人工补录逐题明细（题号级 AC 情况，18 楼补题清单的另一入口） */
@@ -846,7 +873,9 @@ router.post('/ms/rounds/:rid/solves', auth.authMiddleware, auth.requirePerm('ms:
       const status = x.status || 'none';
       dict.validate('ms_solve_status', status);
       const solved = x.is_solved !== undefined ? (x.is_solved ? 1 : 0) : (status === 'ac' ? 1 : 0);
-      const ex = db.get('SELECT id FROM ms_solve WHERE round_id=? AND member_id=? AND prob_code=?', [r.id, x.member_id, String(x.prob_code).toUpperCase()]);
+      /* 这里要把已有行的标题/提交次数/首过时间/批次一并读出来：下面「入参没给就沿用旧值」的逻辑全靠这几个字段，
+         原来只 SELECT id，导致补录一次就把题目标题清空、次数归零 */
+      const ex = db.get('SELECT id, prob_title, attempts, first_ac_time_min, batch_id FROM ms_solve WHERE round_id=? AND member_id=? AND prob_code=?', [r.id, x.member_id, String(x.prob_code).toUpperCase()]);
       const data = {
         round_id: r.id, member_id: x.member_id, prob_code: String(x.prob_code).toUpperCase(), prob_title: x.prob_title || (ex ? ex.prob_title : null),
         status, attempts: Number(x.attempts || (ex ? ex.attempts : 0)), first_ac_time_min: x.first_ac_time_min !== undefined ? x.first_ac_time_min : (ex ? ex.first_ac_time_min : null),
@@ -924,21 +953,27 @@ router.post('/ms/rounds/:rid/makeups/generate', auth.authMiddleware, auth.requir
   const r = roundOf(req.params.rid);
   const unsolved = db.all('SELECT * FROM ms_solve WHERE round_id=? AND is_solved=0 AND is_deleted=0', [r.id]);
   if (!unsolved.length) throw new ApiError('本场没有「未通过」的逐题明细：请先导入含题号列的榜单，或人工补录明细', 40245);
-  const deadline = req.body.deadline || dayPlus(r.contest_date, 1);
-  if (req.body.deadline && !/^\d{4}-\d{2}-\d{2}$/.test(String(req.body.deadline))) throw new ApiError('补题截止日期格式应为 YYYY-MM-DD', 40246);
-  const created = []; const skipped = [];
+  dateField(req.body.deadline, '补题截止日期');
+  const deadline = validDate(req.body.deadline) ? String(req.body.deadline) : dayPlus(r.contest_date, 1);
+  /* 题目标题优先取本行，取不到时回看本场同题号的其他明细行（CSV 导入不带标题，靠种子/人工补录的标题兜底），
+     否则生成的补题项没有题目标题，后续同步错题本会匹配不到题库题目 */
+  const titleOf = (x) => x.prob_title
+    || db.value("SELECT prob_title FROM ms_solve WHERE round_id=? AND prob_code=? AND prob_title IS NOT NULL AND prob_title<>'' ORDER BY id DESC LIMIT 1", [r.id, x.prob_code])
+    || null;
+  const created = []; const skipped = []; const notified = new Set();
   db.tx(() => {
     unsolved.forEach((x) => {
       const dup = db.get('SELECT id FROM ms_makeup WHERE member_id=? AND prob_code=? AND IFNULL(round_id,0)=? AND is_deleted=0', [x.member_id, x.prob_code, r.id]);
       if (dup) { skipped.push({ id: dup.id, member_id: x.member_id, prob_code: x.prob_code }); return; }
+      notified.add(x.member_id);
       created.push(db.insert('ms_makeup', {
-        camp_id: r.camp_id, round_id: r.id, member_id: x.member_id, prob_code: x.prob_code, prob_title: x.prob_title,
+        camp_id: r.camp_id, round_id: r.id, member_id: x.member_id, prob_code: x.prob_code, prob_title: titleOf(x),
         judge_link: r.contest_url, source: 'auto_round', status: 'pending', deadline,
         note: `第 ${r.round_no} 场未通过（${dict.dictLabel('ms_solve_status', x.status || 'none')}，提交 ${x.attempts || 0} 次）`,
       }, req.user));
     });
   });
-  const ids = [...new Set(created.map((id, i) => unsolved[i].member_id))];
+  const ids = [...notified];
   if (ids.length) notify.push({ memberIds: ids, title: `补题任务：第 ${r.round_no} 场`, content: `你有未通过题目已列入补题清单，截止 ${deadline}，完成并在系统里标记「已补通过」后由教练核验。`, msgType: 'task', bizRef: `ms_round:${r.id}`, sender: req.user.name });
   audit.log(req.user, 'CREATE', 'ms', r.id, { after: { created: created.length, skipped: skipped.length, deadline }, summary: `生成第 ${r.round_no} 场补题清单 ${created.length} 条` }, req);
   return ok(res, { created, skipped, deadline, unsolvedTotal: unsolved.length, members: ids.length });
@@ -954,6 +989,7 @@ router.post('/ms/makeups', auth.authMiddleware, auth.requirePerm('ms:manage'), w
       const src = x.source || 'manual';
       dict.validate('ms_makeup_source', src);
       if (x.round_id) roundOf(x.round_id);
+      dateField(x.deadline, '补题截止日期');
       const dup = db.get('SELECT id FROM ms_makeup WHERE member_id=? AND prob_code=? AND IFNULL(round_id,0)=? AND is_deleted=0', [x.member_id, String(x.prob_code).toUpperCase(), x.round_id || 0]);
       if (dup && !req.body.overwrite) { skipped.push({ id: dup.id, member_id: x.member_id, prob_code: x.prob_code }); return; }
       const data = {
@@ -1087,24 +1123,35 @@ router.get('/ms/reviews', auth.authMiddleware, auth.requirePerm('ms:read'), wrap
 
 router.post('/ms/reviews', auth.authMiddleware, auth.requirePerm('ms:read'), wrap((req, res) => {
   required(req.body, ['content']);
+  dateField(req.body.review_date, '复盘日期');
   const level = req.body.level || (req.body.member_id ? 'personal' : 'round');
   dict.validate('ms_review_level', level);
-  if (level === 'personal' && !req.body.member_id) throw new ApiError('个人复盘必须指定会员', 40253);
+  /* 个人复盘归属：显式传 member_id 就按传入值（0/空等非法值一律 40253）；
+     未传则默认记在本人名下——会员端就是「我自己写复盘」，不该因为没带 id 被拦死。
+     代他人写个人复盘需要 ms:manage，防止冒名往别人账下塞复盘。 */
+  let personalMemberId = null;
+  if (level === 'personal') {
+    const explicit = req.body.member_id !== undefined && req.body.member_id !== null && req.body.member_id !== '';
+    personalMemberId = explicit ? Number(req.body.member_id) : Number(req.user.memberId || 0);
+    if (!Number.isInteger(personalMemberId) || personalMemberId <= 0) throw new ApiError('个人复盘必须指定会员（登录账号未绑定会员号时，请显式传 member_id）', 40253);
+    memberOf(personalMemberId);
+    if (personalMemberId !== Number(req.user.memberId) && !auth.roleCan(req.user.role, 'ms:manage')) throw new ApiError('代他人写个人复盘需要 ms:manage 权限', 403, 403);
+  }
   if (level === 'team' && !req.body.team_id) throw new ApiError('队伍复盘必须指定队伍', 40253);
   if (req.body.round_id) roundOf(req.body.round_id);
   const dup = db.get('SELECT id FROM ms_review WHERE IFNULL(round_id,0)=? AND level=? AND IFNULL(team_id,0)=? AND IFNULL(member_id,0)=? AND is_deleted=0',
-    [req.body.round_id || 0, level, req.body.team_id || 0, level === 'personal' ? (req.body.member_id || req.user.memberId || 0) : 0]);
+    [req.body.round_id || 0, level, req.body.team_id || 0, personalMemberId || 0]);
   if (dup && !req.body.overwrite) throw new ApiError('该场次的同级复盘已存在，需要修改请走 PATCH 或传 overwrite=1', 40243);
   const data = {
     round_id: req.body.round_id || null, camp_id: req.body.camp_id || (req.body.round_id ? db.value('SELECT camp_id FROM ms_round WHERE id=?', [req.body.round_id]) : null),
     level, team_id: req.body.team_id || null,
-    member_id: level === 'personal' ? (req.body.member_id || req.user.memberId) : null,
+    member_id: personalMemberId,
     title: req.body.title || null, content: req.body.content, problem_focus: req.body.problem_focus || null,
     next_action: req.body.next_action || null, author: req.user.name, review_date: req.body.review_date || today(),
   };
   const id = dup ? (db.update('ms_review', dup.id, data, req.user), dup.id) : db.insert('ms_review', data, req.user);
   audit.log(req.user, 'CREATE', 'ms', id, { after: { level, round_id: data.round_id }, summary: `提交${dict.dictLabel('ms_review_level', level)}复盘` }, req);
-  return ok(res, { id, level, updated: !!dup });
+  return ok(res, { id, level, member_id: personalMemberId, round_id: data.round_id, updated: !!dup });
 }));
 
 router.patch('/ms/reviews/:vid', auth.authMiddleware, wrap((req, res) => {
@@ -1123,6 +1170,66 @@ router.delete('/ms/reviews/:vid', auth.authMiddleware, wrap((req, res) => {
   if (v.author !== req.user.name && !auth.roleCan(req.user.role, 'ms:manage')) throw new ApiError('只能删除自己写的复盘', 403, 403);
   db.softDelete('ms_review', v.id, req.user);
   return ok(res, { id: v.id });
+}));
+
+/* ==================================== ⑧+ 报名截止 / 补题逾期 催办扫描
+ * 008_summer.sql 文件头第 3 条「报名截止与催办」声明复用 sys_remind_log（scene=ms_reg），
+ * 字典 ct_remind_scene 也已备好 ms_reg / ms_makeup 两个场景码，但运行时一直没有任何接口往里写，
+ * 只有 seed 造的两条样例——页面上「已催过几次」永远是静态数。此处补齐，口径与主题 6
+ * /contests/:id/reminders/scan、本域 /camps/:id/fee-reminders/scan 完全一致：
+ * 无定时器、幂等扫描、(scene,biz_id,member_id,node) 唯一键去重、写 NOTIFY 审计。
+ */
+router.post('/ms/rounds/:rid/reminders/scan', auth.authMiddleware, auth.requirePerm('ms:manage'), wrap((req, res) => {
+  const r = roundOf(req.params.rid);
+  /* 场景与节点先校验：否则「未进入催办窗口」的早退会把非法入参一起放过去（主题 6 踩过的坑） */
+  const scenes = Array.isArray(req.body.scenes) && req.body.scenes.length ? req.body.scenes : ['ms_reg', 'ms_makeup'];
+  scenes.forEach((s) => dict.validate('ct_remind_scene', s));
+  const nodes = (Array.isArray(req.body.nodes) && req.body.nodes.length ? req.body.nodes : [3, 1]).map(Number);
+  if (!nodes.every((n) => Number.isFinite(n) && n >= 0)) throw new ApiError('催办节点 nodes 必须是非负整数数组', 40255);
+  const forced = req.body.ignore_window === true || Number(req.body.ignore_window) === 1;
+  const left = r.reg_deadline ? Math.ceil((Date.parse(r.reg_deadline) - Date.parse(today())) / 864e5) : null;
+  if (scenes.includes('ms_reg') && left === null) throw new ApiError('该场次未设置报名截止时间，无法按截止日催办', 40254);
+  const node = forced || left === null ? Math.max(...nodes) : nodes.find((n) => left <= n);
+  if (!forced && node === undefined && left > 0) {
+    return ok(res, { round: { id: r.id, round_no: r.round_no, reg_deadline: r.reg_deadline }, sent: 0, reason: `距报名截止还有 ${left} 天，未进入催办窗口（可传 ignore_window=1 手动补发）` });
+  }
+  const series = db.get('SELECT name FROM ms_series WHERE id=?', [r.series_id]) || {};
+  const title = `第 ${r.round_no} 场（${series.name || '多校联赛'}）`;
+  const roster = rosterOf(r.camp_id);
+  const out = {};
+  let total = 0;
+  db.tx(() => {
+    scenes.forEach((scene) => {
+      let targets = []; let content = ''; let tag = '';
+      if (scene === 'ms_reg') {
+        if (!roster.ids.length) { out[scene] = { targets: 0, sent: 0, duplicated: 0, reason: `营期未配置名单（roster source=${roster.source}），无可催对象` }; return; }
+        tag = left <= 0 ? 'reg_closed' : `reg_deadline_${node}`;
+        content = left <= 0
+          ? `${title} 报名已于 ${r.reg_deadline} 截止；如仍需参赛请联系领队走补录。`
+          : `${title} 报名截止 ${r.reg_deadline}（还剩 ${Math.max(left, 0)} 天），开赛 ${r.contest_date} ${r.start_time || ''}，请尽快在系统内确认报名并核对 OJ 账号。`;
+        const ph = roster.ids.map(() => '?').join(',');
+        targets = db.all(`SELECT m.id FROM mem_member m WHERE m.id IN (${ph}) AND m.is_deleted=0 AND m.member_status='active'
+            AND NOT EXISTS (SELECT 1 FROM ms_registration g WHERE g.round_id=? AND g.member_id=m.id AND g.status<>'cancelled' AND g.is_deleted=0)`, [...roster.ids, r.id]);
+      } else {
+        tag = 'makeup_pending';
+        targets = db.all(`SELECT DISTINCT k.member_id AS id FROM ms_makeup k WHERE k.round_id=? AND k.status IN ('pending','doing','overdue')
+            AND k.member_id IS NOT NULL AND k.is_deleted=0`, [r.id]);
+        content = `${title} 你还有未完成的补题（含逾期项），请在下一场开赛前处理完，否则会影响 ⑧ 补题完成率与个人榜单。`;
+      }
+      let sent = 0; let dup = 0;
+      targets.forEach((t) => {
+        const hit = db.get('SELECT id FROM sys_remind_log WHERE scene=? AND biz_id=? AND member_id=? AND node=? AND is_deleted=0', [scene, r.id, t.id, tag]);
+        if (hit) { dup += 1; return; }
+        notify.push({ memberIds: [t.id], title: scene === 'ms_reg' ? `报名截止提醒：${title}` : `补题催办：${title}`, content, msgType: 'camp', bizRef: `remind:${scene}:${r.id}`, sender: req.user.name });
+        db.insert('sys_remind_log', { scene, biz_id: r.id, member_id: t.id, node: tag, sent_at: now(), channel: 'inner' }, req.user);
+        sent += 1;
+      });
+      out[scene] = { targets: targets.length, sent, duplicated: dup, node: tag };
+      total += sent;
+    });
+  });
+  audit.log(req.user, 'NOTIFY', 'ms_round', r.id, { after: { out, node }, summary: `多校赛催办 ${total} 人次` }, req);
+  return ok(res, { round: { id: r.id, round_no: r.round_no, reg_deadline: r.reg_deadline, leftDays: left }, node, items: out, pushed: total, sent: total });
 }));
 
 /* ==================================== ⑨ 治理台首屏与数据看板 */
